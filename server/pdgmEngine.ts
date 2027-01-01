@@ -310,7 +310,7 @@ function evaluateOasisReadiness(noteText: string): OasisReadinessItem[] {
     {
       id: 'homebound',
       label: 'Homebound status & taxing effort',
-      found: /\b(?:homebound|taxing effort|unable to leave|requires assistance to leave|leaving home|walker|cane|wheelchair)\b/i.test(text),
+      found: /\b(?:homebound|taxing effort|considerable and taxing effort|unable to leave|requires[^.]{0,100}assistance[^.]{0,100}leave|assistance from another person to leave|leaving home|walker|cane|wheelchair)\b/i.test(text),
       detail: 'Documents Medicare homebound eligibility criteria (Criterion 1 & 2).',
     },
     {
@@ -328,7 +328,7 @@ function evaluateOasisReadiness(noteText: string): OasisReadinessItem[] {
     {
       id: 'plan-of-care',
       label: 'Plan of care / Physician orders',
-      found: /\b(?:plan of care|plan:|orders:|continue|monitor|teaching|educat|instruct|titrate|frequency)\b/i.test(text),
+      found: /\b(?:plan of care|physician.{0,40}orders?|orders? are on file|orders?:|continue.{0,80}(?:nursing|therapy|wound|medication)|monitor|teaching|educat|instruct|titrate|frequency|twice weekly)\b/i.test(text),
       detail: 'Links documented diagnoses to active care plan orders (485 / CMS-485).',
     },
     {
@@ -346,7 +346,7 @@ function evaluateOasisReadiness(noteText: string): OasisReadinessItem[] {
     {
       id: 'functional',
       label: 'Functional / Mobility / Fall-risk status',
-      found: /\b(?:adl|ambulat|gait|transfer|fall risk|falls|balance|mobility|bedbound|wheelchair|walker|cane)\b/i.test(text),
+      found: /\b(?:adl|ambulat|unsteady gait|gait|transfer|fall risk|falls|balance|mobility|reduced endurance|bedbound|wheelchair|walker|cane|requires assistance)\b/i.test(text),
       detail: 'Supports OASIS-E2 GG0130/GG0170 functional impairment scoring.',
     },
   ];
