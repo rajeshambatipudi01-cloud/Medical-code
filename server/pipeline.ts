@@ -412,11 +412,11 @@ export function runFullCodingPipeline(
     // Generic wound/ulcer/heart-failure/CKD tokens are not sufficiently specific
     // when a more precise supported phrase was found elsewhere in the note.
     if (
-      (candidate === 'wound' || candidate === 'pressure ulcer') &&
+      (candidate === 'wound' || candidate.includes('pressure ulcer')) &&
       (supportedCodeSet.has('L89.151') || supportedCodeSet.has('L89.152') || supportedCodeSet.has('L89.153') || supportedCodeSet.has('L89.154') || supportedCodeSet.has('L89.150') || supportedCodeSet.has('L89.156'))
     ) continue;
     if (candidate === 'heart failure' && supportedCodeSet.has('I50.22')) continue;
-    if (candidate === 'chronic kidney disease' && [...supportedCodeSet].some((code) => code.startsWith('N18.3'))) continue;
+    if (candidate.startsWith('chronic kidney disease stage 3') && [...supportedCodeSet].some((code) => code.startsWith('N18.3'))) continue;
     if (candidate === 'type 2 diabetes mellitus' && supportedCodeSet.has('E11.65')) continue;
 
     // A bare "wound" phrase cannot safely select an infectious or anatomical diagnosis.
