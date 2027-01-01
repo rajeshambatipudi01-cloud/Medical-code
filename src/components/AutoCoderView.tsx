@@ -390,7 +390,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
     if (
       !result ||
       result.auditorStatus !== 'PASS' ||
-      result.clinicianQueries.length > 0 ||
+      (result.clinicianQueries?.length ?? 0) > 0 ||
       result.unmatchedConditions.length > 0 ||
       result.pdgmAnalysis?.m1021Acceptable === false ||
       result.auditorChecks.some((check) => check.status !== 'pass')
@@ -682,7 +682,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                 <button
                   type="button"
                   onClick={handleSignOffAndSave}
-                  disabled={result.auditorStatus !== 'PASS' || result.clinicianQueries.length > 0 || result.unmatchedConditions.length > 0 || result.pdgmAnalysis?.m1021Acceptable === false || result.auditorChecks.some((check) => check.status !== 'pass')}
+                  disabled={result.auditorStatus !== 'PASS' || (result.clinicianQueries?.length ?? 0) > 0 || result.unmatchedConditions.length > 0 || result.pdgmAnalysis?.m1021Acceptable === false || result.auditorChecks.some((check) => check.status !== 'pass')}
                   title="Sign-off is available only when all audit checks pass and no coding queries or unmatched diagnoses remain."
                   className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-900 hover:bg-emerald-100 whitespace-nowrap cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
                 >
