@@ -28,6 +28,8 @@ services:
       PORT: "3000"
       WHO_ICD_BASE_URL: "http://who-icd-api:80"
       WHO_ICD_RELEASE: "${WHO_ICD_RELEASE:-2026-01}"
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
+      ADMIN_PASSCODE: "${ADMIN_PASSCODE:-}"
     ports:
       - "3000:3000"
     restart: unless-stopped

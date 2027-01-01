@@ -1,3 +1,4 @@
+import { authFetch } from '../lib/authFetch';
 import { Fragment, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { FileUp, Play, Download, Trash2, Search, FileCode2, ChevronDown, ChevronUp } from 'lucide-react';
@@ -94,7 +95,7 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
         prev.map((row) => (row.id === item.id ? { ...row, status: 'processing', error: undefined } : row)),
       );
       try {
-        const res = await fetch('/api/pipeline/run', {
+        const res = await authFetch('/api/pipeline/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

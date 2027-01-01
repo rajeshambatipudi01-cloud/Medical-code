@@ -1,4 +1,5 @@
-import { useState, useRef } from 'react';
+import { authFetch } from '../lib/authFetch';
+import { useMemo, useState, useRef } from 'react';
 import type { ChangeEvent, ReactNode } from 'react';
 import {
   FileUp,
@@ -13,8 +14,23 @@ import {
   ArrowUp,
   ArrowDown,
   Trash2,
+  BookmarkCheck,
+  BookmarkPlus,
+  ClipboardCheck,
+  History,
 } from 'lucide-react';
 import { SYNTHETIC_CASES } from '../data/syntheticCases';
+import { loadPlaybookRules, matchNoteAgainstPlaybook, saveRuleToPlaybook } from '../lib/playbook';
+import type { PersonalRule } from '../lib/playbook';
+import { extractTextFromImageFile, isSupportedImageFile } from '../lib/ocr';
+import {
+  loadSavedReviews,
+  saveReviewSnapshot,
+  deleteSavedReview,
+  clearSavedReviews,
+  buildShiftCsv,
+} from '../lib/reviewHistory';
+import type { SavedReviewRecord } from '../lib/reviewHistory';
 import type { Jurisdiction, PipelineCodeRow, PipelineResponse } from '../types';
 
 interface AutoCoderViewProps {
@@ -102,11 +118,21 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
   const [result, setResult] = useState<PipelineResponse | null>(null);
   const [outputTab, setOutputTab] = useState<OutputTab>('codes');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [savedCodeToast, setSavedCodeToast] = useState<string | null>(null);
+  const [ocrStatus, setOcrStatus] = useState<{ label: string; percent: number } | null>(null);
+  const [playbookRules, setPlaybookRules] = useState<PersonalRule[]>(() => loadPlaybookRules());
+  const [savedReviews, setSavedReviews] = useState<SavedReviewRecord[]>(() => loadSavedReviews());
+  const [signedToast, setSignedToast] = useState(false);
 
   // Interactive PDGM reference profile inputs
   const [admissionSource, setAdmissionSource] = useState<'community' | 'institutional'>('community');
   const [episodeTiming, setEpisodeTiming] = useState<'early' | 'late'>('early');
   const [functionalLevel, setFunctionalLevel] = useState<'low' | 'medium' | 'high'>('medium');
+
+  const playbookMatches = useMemo(() => {
+    const activeText = result?.extracted_text || noteText;
+    return matchNoteAgainstPlaybook(activeText, playbookRules);
+  }, [result, noteText, playbookRules]);
 
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -124,7 +150,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
     setBusy(true);
     setError('');
     try {
-      const res = await fetch('/api/pipeline/run', {
+      const res = await authFetch('/api/pipeline/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -156,7 +182,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
     setRechecking(true);
     setError('');
     try {
-      const res = await fetch('/api/pipeline/recheck', {
+      const res = await authFetch('/api/pipeline/recheck', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -221,6 +247,53 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
     void recheckCodes(copy, `Replaced ${oldCode} → ${newCode} from clinician query`);
   };
 
+  const applyPlaybookRule = (rule: PersonalRule, matchedPhrase: string) => {
+    if (!result || result.jurisdiction !== 'US') return;
+    const existing = new Set(result.codes.map((c) => c.code.toUpperCase()));
+    const toAdd = [rule.primaryCode, ...rule.secondaryCodes]
+      .map((c) => c.trim().toUpperCase())
+      .filter((c) => c && !existing.has(c));
+    if (toAdd.length === 0) return;
+    const additions: PipelineCodeRow[] = toAdd.map((code, i) => ({
+      sequence: result.codes.length + i + 1,
+      oasisSlot: `M1023-${result.codes.length + i}`,
+      code,
+      title: rule.note || 'Added from personal playbook',
+      billable: true,
+      parentCode: null,
+      matchMethod: 'personal_playbook',
+      score: 100,
+      evidenceText: matchedPhrase,
+      sourceLocation: 'My Playbook',
+      sourceSnippet: matchedPhrase,
+      origin: 'coder_selected',
+      specificityFlag: false,
+      hasExcludes1: false,
+      hasCodeFirst: false,
+      hasUseAdditional: false,
+    }));
+    void recheckCodes([...result.codes, ...additions], `Applied My Playbook rule: ${toAdd.join(', ')}`);
+  };
+
+  const saveRowToPlaybook = (row: PipelineCodeRow) => {
+    const res = saveRuleToPlaybook({
+      trigger: row.evidenceText || row.title,
+      primaryCode: row.code,
+      system: result?.jurisdiction === 'IN' ? 'ICD-11 MMS' : 'ICD-10-CM',
+      category: 'General',
+      note: row.title,
+    });
+    if (res.saved) {
+      setPlaybookRules(loadPlaybookRules());
+      setSavedCodeToast(`Saved ${row.code} to My Playbook`);
+    } else if (res.duplicate) {
+      setSavedCodeToast(`${row.code} is already in My Playbook`);
+    } else {
+      setSavedCodeToast('Could not save rule locally');
+    }
+    window.setTimeout(() => setSavedCodeToast(null), 2200);
+  };
+
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -228,7 +301,22 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
     setUploadedFileName(file.name);
     const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
 
-    if (isPdf) {
+    if (isSupportedImageFile(file)) {
+      setBusy(true);
+      try {
+        const text = await extractTextFromImageFile(file, (label, percent) => {
+          setOcrStatus({ label, percent });
+        });
+        setNoteText(text);
+        onLogAudit('ocr.extracted', `${file.name} (${text.length} chars via local browser OCR)`, jurisdiction);
+        await runPipeline({ note_text: text });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'OCR failed on that image.');
+      } finally {
+        setOcrStatus(null);
+        setBusy(false);
+      }
+    } else if (isPdf) {
       const reader = new FileReader();
       reader.onload = () => {
         const base64 = typeof reader.result === 'string' ? reader.result : '';
@@ -242,6 +330,30 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
       void runPipeline({ note_text: text });
     }
     e.target.value = '';
+  };
+
+  const handleSignOffAndSave = () => {
+    if (!result) return;
+    const next = saveReviewSnapshot({ patientRef, serviceDate, result });
+    setSavedReviews(next);
+    setSignedToast(true);
+    onLogAudit(
+      'review.signed_off',
+      `${patientRef} · ${result.codes.length} code(s) · ${result.auditorStatus}`,
+      result.jurisdiction,
+    );
+    window.setTimeout(() => setSignedToast(false), 2000);
+  };
+
+  const downloadShiftCsv = () => {
+    if (savedReviews.length === 0) return;
+    const blob = new Blob([buildShiftCsv(savedReviews)], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `homecare-shift-reviews-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const downloadJson = (data: unknown, filename: string) => {
@@ -390,7 +502,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
             <input
               ref={fileRef}
               type="file"
-              accept=".pdf,.txt,.md,application/pdf,text/plain"
+              accept=".pdf,.txt,.md,.png,.jpg,.jpeg,.webp,.bmp,application/pdf,text/plain,image/png,image/jpeg,image/webp,image/bmp"
               className="hidden"
               onChange={handleFileChange}
             />
@@ -401,7 +513,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap cursor-pointer transition-colors"
             >
               <FileUp className="h-3.5 w-3.5" />
-              Upload PDF / TXT
+              Upload PDF / TXT / Image
             </button>
             <button
               type="button"
@@ -409,11 +521,26 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
               disabled={busy || !noteText.trim()}
               className="hc-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium disabled:opacity-50 whitespace-nowrap cursor-pointer"
             >
-              {busy ? 'Analyzing…' : 'Analyze, Code & Audit'}
+              {busy ? (ocrStatus ? 'Reading OCR…' : 'Analyzing…') : 'Analyze, Code & Audit'}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
+
+        {ocrStatus && (
+          <div className="rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 space-y-1.5">
+            <div className="flex items-center justify-between text-xs font-medium text-sky-900">
+              <span>{ocrStatus.label} (runs locally in your browser)</span>
+              <span className="font-mono tabular-nums">{ocrStatus.percent}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-sky-200/70">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-teal-600 to-sky-600 transition-all duration-150"
+                style={{ width: `${ocrStatus.percent}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         {uploadedFileName && (
           <p className="text-xs text-slate-500">
@@ -426,7 +553,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
           value={noteText}
           onChange={(e) => setNoteText(e.target.value)}
           rows={7}
-          placeholder="Paste a clinical progress note, discharge summary, or referral here — or click Upload PDF / TXT above…"
+          placeholder="Paste a clinical progress note, discharge summary, or referral here — or click Upload PDF / TXT / Image (local OCR) above…"
           className="w-full rounded-lg border border-slate-200 bg-slate-50/50 p-3.5 font-mono text-xs leading-relaxed text-slate-800 focus:border-teal-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/15"
         />
 
@@ -493,6 +620,14 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
+                  onClick={handleSignOffAndSave}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-900 hover:bg-emerald-100 whitespace-nowrap cursor-pointer"
+                >
+                  {signedToast ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <ClipboardCheck className="h-3.5 w-3.5" />}
+                  {signedToast ? 'Saved to History' : 'Sign Off & Save'}
+                </button>
+                <button
+                  type="button"
                   onClick={() => void copyText('oasis-summary', buildOasisSummaryText())}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                 >
@@ -551,6 +686,69 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
           {/* Tab 1: Sequenced Diagnoses (Interactive M1021 / M1023 Editing) */}
           {outputTab === 'codes' && (
             <div className="space-y-4">
+              {savedCodeToast && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                  {savedCodeToast}
+                </p>
+              )}
+
+              {playbookMatches.length > 0 && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <BookmarkCheck className="h-4 w-4 text-amber-700" />
+                      <h3 className="text-xs font-semibold text-slate-900">
+                        My Playbook Matches ({playbookMatches.length})
+                      </h3>
+                    </div>
+                    <span className="text-[11px] text-slate-600">Matched locally in browser</span>
+                  </div>
+                  <div className="space-y-2">
+                    {playbookMatches.map((m) => {
+                      const codeList = [m.rule.primaryCode, ...m.rule.secondaryCodes];
+                      const existingSet = new Set(result.codes.map((c) => c.code.toUpperCase()));
+                      const hasMissing =
+                        result.jurisdiction === 'US' &&
+                        m.rule.system === 'ICD-10-CM' &&
+                        codeList.some((c) => !existingSet.has(c.toUpperCase()));
+                      return (
+                        <div
+                          key={m.rule.id}
+                          className="flex flex-col gap-2 rounded-lg border border-amber-200/80 bg-white px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs font-semibold text-teal-900 tabular-nums">
+                                {codeList.join(', ')}
+                              </span>
+                              <span className="text-[11px] text-slate-500">({m.rule.system})</span>
+                              {m.cautions.length > 0 && (
+                                <span className="text-[11px] font-medium text-amber-800">
+                                  Review: {m.cautions.join(', ')}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-600">
+                              Matched &ldquo;{m.matchedPhrase}&rdquo;{m.rule.note ? ` · ${m.rule.note}` : ''}
+                            </p>
+                          </div>
+                          {result.jurisdiction === 'US' && m.rule.system === 'ICD-10-CM' && (
+                            <button
+                              type="button"
+                              disabled={!hasMissing || rechecking}
+                              onClick={() => applyPlaybookRule(m.rule, m.matchedPhrase)}
+                              className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-100 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              {hasMissing ? 'Apply to Code Set' : 'Already Applied'}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {result.codes.length > 0 && (
                 <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
                   <div className="overflow-x-auto">
@@ -634,6 +832,15 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                                   className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-50 disabled:opacity-30 cursor-pointer"
                                 >
                                   <ArrowDown className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => saveRowToPlaybook(row)}
+                                  title="Save to My Playbook"
+                                  aria-label={`Save ${row.code} to My Playbook`}
+                                  className="rounded border border-slate-200 bg-white p-1 text-slate-500 hover:text-amber-700 hover:border-amber-200 cursor-pointer"
+                                >
+                                  <BookmarkPlus className="h-3.5 w-3.5" />
                                 </button>
                                 <button
                                   type="button"
@@ -1088,6 +1295,96 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
             </div>
           )}
         </div>
+      )}
+
+      {savedReviews.length > 0 && (
+        <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 bg-slate-50 px-4 py-3">
+            <div className="flex items-center gap-2">
+              <History className="h-4 w-4 text-teal-700" />
+              <h2 className="text-sm font-semibold text-slate-900">
+                Signed-Off Shift History ({savedReviews.length})
+              </h2>
+              <span className="text-[11px] text-slate-500">Saved locally in browser</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={downloadShiftCsv}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+              >
+                <Download className="h-3 w-3" />
+                Export Shift CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearSavedReviews();
+                  setSavedReviews([]);
+                }}
+                className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-red-700 hover:border-red-200 cursor-pointer whitespace-nowrap"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-100 text-[11px] font-medium text-slate-500">
+                <tr>
+                  <th className="px-4 py-2 whitespace-nowrap">Signed (UTC)</th>
+                  <th className="px-4 py-2 whitespace-nowrap">Ref</th>
+                  <th className="px-4 py-2 whitespace-nowrap">Status</th>
+                  <th className="px-4 py-2">Codes</th>
+                  <th className="px-4 py-2 whitespace-nowrap">PDGM / OASIS</th>
+                  <th className="px-4 py-2 text-right whitespace-nowrap">Remove</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {savedReviews.map((rev) => (
+                  <tr key={rev.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-2.5 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                      {rev.signedAt}
+                    </td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">
+                      <span className="font-mono font-medium text-slate-900">{rev.patientRef}</span>
+                      <span className="ml-1.5 text-slate-400">{rev.jurisdiction}</span>
+                    </td>
+                    <td className="px-4 py-2.5 whitespace-nowrap font-medium">
+                      <span
+                        className={
+                          rev.auditorStatus === 'PASS'
+                            ? 'text-emerald-700'
+                            : rev.auditorStatus === 'PASS_WITH_REVIEW'
+                              ? 'text-amber-700'
+                              : 'text-red-700'
+                        }
+                      >
+                        {rev.auditorStatus}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5 font-mono tabular-nums text-slate-800">
+                      {rev.codes.join(', ') || '—'}
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-600 whitespace-nowrap">
+                      {rev.pdgmGroup ? `${rev.pdgmGroup} · ${rev.oasisReady ?? '—'}` : '—'}
+                    </td>
+                    <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => setSavedReviews(deleteSavedReview(rev.id))}
+                        aria-label={`Delete review ${rev.patientRef}`}
+                        className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-700 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
     </div>
   );

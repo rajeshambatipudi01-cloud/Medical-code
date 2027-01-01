@@ -1,5 +1,5 @@
 export type Jurisdiction = 'US' | 'IN';
-export type NavView = 'auto' | 'queue' | 'workbench' | 'browser' | 'batch' | 'benchmark' | 'gates' | 'em';
+export type NavView = 'auto' | 'queue' | 'workbench' | 'browser' | 'batch' | 'benchmark' | 'gates' | 'em' | 'playbook';
 export type ReviewDecision = 'pending' | 'approved' | 'edited' | 'rejected';
 
 export interface ManifestResponse {

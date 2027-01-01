@@ -1,3 +1,4 @@
+import { authFetch } from '../lib/authFetch';
 import { useEffect, useState } from 'react';
 import { Search, ChevronRight, Globe2, Copy, Check, Activity } from 'lucide-react';
 import type { IcdDetailResult, IcdSearchResult, ManifestResponse } from '../types';
@@ -80,7 +81,7 @@ export function CodeBrowserView({ manifest }: CodeBrowserViewProps) {
     setHealthLoading(true);
     setHealthResult(null);
     try {
-      const res = await fetch('/api/india/health');
+      const res = await authFetch('/api/india/health');
       const data = (await res.json()) as { ok?: boolean; message?: string; latencyMs?: number | null };
       setHealthResult({
         ok: Boolean(data.ok),
@@ -118,13 +119,13 @@ export function CodeBrowserView({ manifest }: CodeBrowserViewProps) {
             billableOnly: filterMode === 'billable' ? 'true' : 'false',
             headersOnly: filterMode === 'headers' ? 'true' : 'false',
           });
-          const res = await fetch(`/api/codes/search?${params.toString()}`);
+          const res = await authFetch(`/api/codes/search?${params.toString()}`);
           if (!res.ok) throw new Error('Search request failed.');
           const data = (await res.json()) as { results: IcdSearchResult[] };
           setResults(data.results);
         } else {
           const params = new URLSearchParams({ q: query, limit: '20' });
-          const res = await fetch(`/api/india/search?${params.toString()}`);
+          const res = await authFetch(`/api/india/search?${params.toString()}`);
           const data = (await res.json()) as {
             configured?: boolean;
             releaseId?: string;
@@ -156,7 +157,7 @@ export function CodeBrowserView({ manifest }: CodeBrowserViewProps) {
     setError('');
     setWhoAutocodeResult(null);
     try {
-      const res = await fetch(`/api/india/autocode?${new URLSearchParams({ text }).toString()}`);
+      const res = await authFetch(`/api/india/autocode?${new URLSearchParams({ text }).toString()}`);
       const data = (await res.json()) as WhoAutocode & { configured?: boolean; error?: string };
       setWhoConfigured(Boolean(data.configured));
       if (data.releaseId) setWhoRelease(`WHO ${data.releaseId}`);
@@ -179,7 +180,7 @@ export function CodeBrowserView({ manifest }: CodeBrowserViewProps) {
     setError('');
     setWhoCodeInfo(null);
     try {
-      const res = await fetch(`/api/india/codeinfo?${new URLSearchParams({ code }).toString()}`);
+      const res = await authFetch(`/api/india/codeinfo?${new URLSearchParams({ code }).toString()}`);
       const data = (await res.json()) as WhoCodeInfo & { configured?: boolean; error?: string };
       setWhoConfigured(Boolean(data.configured));
       if (data.releaseId) setWhoRelease(`WHO ${data.releaseId}`);
@@ -205,7 +206,7 @@ export function CodeBrowserView({ manifest }: CodeBrowserViewProps) {
     setSelectedCode(code);
     setDetailLoading(true);
     try {
-      const res = await fetch(`/api/codes/${encodeURIComponent(code)}`);
+      const res = await authFetch(`/api/codes/${encodeURIComponent(code)}`);
       if (!res.ok) throw new Error('Code not found.');
       const data = (await res.json()) as IcdDetailResult;
       setDetail(data);

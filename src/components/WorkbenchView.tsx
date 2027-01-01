@@ -1,3 +1,4 @@
+import { authFetch } from '../lib/authFetch';
 import { useState, useRef, useEffect } from 'react';
 import type { ChangeEvent } from 'react';
 import {
@@ -166,7 +167,7 @@ export function WorkbenchView({
           reader.onerror = () => reject(new Error('Could not read PDF file.'));
           reader.readAsDataURL(file);
         });
-        const res = await fetch('/api/extract-pdf', {
+        const res = await authFetch('/api/extract-pdf', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ base64, fileName: file.name }),
@@ -200,7 +201,7 @@ export function WorkbenchView({
     }
     setValidateBusy(true);
     try {
-      const res = await fetch('/api/coding/validate', {
+      const res = await authFetch('/api/coding/validate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ codes: candidates.map((c) => c.code), note_text: noteText }),
@@ -296,7 +297,7 @@ export function WorkbenchView({
     setExpandedRuleCode(code);
     if (codeRulesCache[code]) return;
     try {
-      const res = await fetch(`/api/codes/${encodeURIComponent(code)}`);
+      const res = await authFetch(`/api/codes/${encodeURIComponent(code)}`);
       if (!res.ok) return;
       const detail = (await res.json()) as IcdDetailResult;
       if (detail.rules) {
@@ -315,7 +316,7 @@ export function WorkbenchView({
     setSequencedCandidates([]);
     setValidationIssues([]);
     try {
-      const res = await fetch('/api/extract', {
+      const res = await authFetch('/api/extract', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: noteText, mode }),
@@ -400,7 +401,7 @@ export function WorkbenchView({
         limit: '12',
         billableOnly: gates.includeHeaders ? 'false' : 'true',
       });
-      const res = await fetch(`/api/codes/search?${params.toString()}`);
+      const res = await authFetch(`/api/codes/search?${params.toString()}`);
       const json = (await res.json()) as { results: IcdSearchResult[] };
       setLookupResults(json.results ?? []);
     } catch {
@@ -452,7 +453,7 @@ export function WorkbenchView({
         };
       });
 
-      const res = await fetch('/api/coding/evaluate', {
+      const res = await authFetch('/api/coding/evaluate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

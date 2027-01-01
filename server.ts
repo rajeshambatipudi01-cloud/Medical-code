@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -18,6 +19,7 @@ import {
   getWhoIcd11CodeInfo,
   runIndiaIcd11Pipeline,
 } from './server/whoIcd11.ts';
+import { securityHeaders, apiRateLimit, requireAuth, createAuthRouter } from './server/auth.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -57,7 +59,14 @@ const US_EFFECTIVE_TO = '2027-09-30';
 
 async function start() {
   const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use(securityHeaders);
   app.use(express.json({ limit: '16mb' }));
+  app.use('/api', apiRateLimit);
+  app.use('/api/auth', createAuthRouter());
+  // Gate all workbench data, coding, and WHO proxy routes behind server-verified Bearer sessions.
+  app.use('/api', requireAuth);
 
   app.get('/api/manifest', (_req, res) => {
     const who = getWhoIcd11Status();

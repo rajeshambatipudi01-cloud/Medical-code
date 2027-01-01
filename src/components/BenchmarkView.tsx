@@ -1,3 +1,4 @@
+import { authFetch } from '../lib/authFetch';
 import { useState } from 'react';
 import { Play, Plus, Trash2 } from 'lucide-react';
 import type { BenchmarkResponse } from '../types';
@@ -26,7 +27,7 @@ export function BenchmarkView() {
     setBusy(true);
     setError('');
     try {
-      const res = await fetch('/api/benchmark/run', {
+      const res = await authFetch('/api/benchmark/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ custom_cases: casesOverride ?? customCases }),

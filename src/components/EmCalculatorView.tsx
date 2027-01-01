@@ -1,3 +1,4 @@
+import { authFetch } from '../lib/authFetch';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 
@@ -37,7 +38,7 @@ export function EmCalculatorView() {
               selection_method: 'time',
               total_time_minutes: Number(minutes),
             };
-      const res = await fetch('/api/em/calculate', {
+      const res = await authFetch('/api/em/calculate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

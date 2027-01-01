@@ -1,3 +1,4 @@
+import { authFetch } from '../lib/authFetch';
 import { useState, useRef } from 'react';
 import type { ChangeEvent } from 'react';
 import { FileUp, Download, ArrowRight } from 'lucide-react';
@@ -23,7 +24,7 @@ export function BatchAuditView() {
     setBusy(true);
     setError('');
     try {
-      const res = await fetch('/api/coding/batch-audit', {
+      const res = await authFetch('/api/coding/batch-audit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ raw_codes: text }),
