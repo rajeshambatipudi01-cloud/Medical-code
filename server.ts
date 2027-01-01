@@ -10,6 +10,14 @@ import { analyzeCombinationAndCompanionHints } from './server/combinationRules.t
 import { extractTextFromPdfBase64, runFullCodingPipeline, recheckEditedCodeSet } from './server/pipeline.ts';
 import { runBenchmarkSuite } from './server/benchmark.ts';
 import type { BenchmarkCaseSpec } from './server/benchmark.ts';
+import {
+  getWhoIcd11Status,
+  checkWhoIcd11Health,
+  searchWhoIcd11Mms,
+  autocodeWhoIcd11Mms,
+  getWhoIcd11CodeInfo,
+  runIndiaIcd11Pipeline,
+} from './server/whoIcd11.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -52,6 +60,7 @@ async function start() {
   app.use(express.json({ limit: '16mb' }));
 
   app.get('/api/manifest', (_req, res) => {
+    const who = getWhoIcd11Status();
     res.json({
       us: {
         ...icdIndex.manifest,
@@ -61,13 +70,110 @@ async function start() {
       india: {
         jurisdiction: 'IN',
         code_system: 'ICD-11 MMS',
-        release: 'Unpinned (deployment WHO release required)',
-        effective_from: null,
+        release: who.configured ? `WHO ${who.releaseId}` : `Unconfigured (target ${who.releaseId})`,
+        configured: who.configured,
+        endpoint: who.endpoint,
+        effective_from: who.configured ? `${who.releaseId}-01` : null,
         effective_to: null,
         national_profile_validated: false,
-        note: 'WHO ICD-11 metadata alone does not establish Indian home-health payer or reporting rules.',
+        note: who.note,
       },
     });
+  });
+
+  app.get('/api/india/status', (_req, res) => {
+    res.json(getWhoIcd11Status());
+  });
+
+  app.get('/api/india/health', async (_req, res) => {
+    const health = await checkWhoIcd11Health();
+    res.status(health.ok ? 200 : health.mode === 'unconfigured' ? 503 : 502).json(health);
+  });
+
+  app.get('/api/india/search', async (req, res) => {
+    const status = getWhoIcd11Status();
+    if (!status.configured) {
+      res.status(503).json({
+        configured: false,
+        releaseId: status.releaseId,
+        error: status.note,
+        results: [],
+      });
+      return;
+    }
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const limit = Math.min(Math.max(Number(req.query.limit ?? 15) || 15, 1), 30);
+    if (!q) {
+      res.json({ configured: true, releaseId: status.releaseId, results: [] });
+      return;
+    }
+    try {
+      const data = await searchWhoIcd11Mms(q, limit);
+      res.json({ configured: true, ...data });
+    } catch (err) {
+      res.status(502).json({
+        configured: true,
+        releaseId: status.releaseId,
+        error: err instanceof Error ? err.message : 'WHO ICD-11 MMS search failed.',
+        results: [],
+      });
+    }
+  });
+
+  app.get('/api/india/autocode', async (req, res) => {
+    const status = getWhoIcd11Status();
+    if (!status.configured) {
+      res.status(503).json({
+        configured: false,
+        releaseId: status.releaseId,
+        error: status.note,
+      });
+      return;
+    }
+    const text = typeof req.query.text === 'string' ? req.query.text.trim() : '';
+    if (!text) {
+      res.status(400).json({ configured: true, releaseId: status.releaseId, error: 'Provide clinical text to autocode.' });
+      return;
+    }
+    try {
+      const data = await autocodeWhoIcd11Mms(text);
+      res.json({ configured: true, ...data });
+    } catch (err) {
+      res.status(502).json({
+        configured: true,
+        releaseId: status.releaseId,
+        error: err instanceof Error ? err.message : 'WHO ICD-11 MMS autocode failed.',
+      });
+    }
+  });
+
+  app.get('/api/india/codeinfo', async (req, res) => {
+    const status = getWhoIcd11Status();
+    if (!status.configured) {
+      res.status(503).json({
+        configured: false,
+        releaseId: status.releaseId,
+        error: status.note,
+      });
+      return;
+    }
+    const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+    if (!code) {
+      res.status(400).json({ configured: true, releaseId: status.releaseId, error: 'Provide an ICD-11 code to inspect.' });
+      return;
+    }
+    try {
+      const { status: httpStatus, result } = await getWhoIcd11CodeInfo(code);
+      res.status(httpStatus).json({ configured: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'WHO ICD-11 MMS codeinfo lookup failed.';
+      const isValidation = msg.startsWith('Invalid ICD-11 code format');
+      res.status(isValidation ? 400 : 502).json({
+        configured: true,
+        releaseId: status.releaseId,
+        error: msg,
+      });
+    }
   });
 
   app.get('/api/codes/search', (req, res) => {
@@ -166,14 +272,25 @@ async function start() {
         return;
       }
 
-      const result = runFullCodingPipeline(icdIndex, {
-        noteText,
-        jurisdiction: body.jurisdiction === 'IN' ? 'IN' : 'US',
-        serviceDate: typeof body.service_date === 'string' ? body.service_date : '2027-01-01',
-        patientRef: typeof body.patient_ref === 'string' && body.patient_ref.trim() ? body.patient_ref.trim() : 'SYN-AUTO',
-        sourceType,
-        pageCount,
-      });
+      const serviceDate = typeof body.service_date === 'string' ? body.service_date : '2027-01-01';
+      const patientRef = typeof body.patient_ref === 'string' && body.patient_ref.trim() ? body.patient_ref.trim() : 'SYN-AUTO';
+      const result =
+        body.jurisdiction === 'IN'
+          ? await runIndiaIcd11Pipeline({
+              noteText,
+              serviceDate,
+              patientRef,
+              sourceType,
+              pageCount,
+            })
+          : runFullCodingPipeline(icdIndex, {
+              noteText,
+              jurisdiction: 'US',
+              serviceDate,
+              patientRef,
+              sourceType,
+              pageCount,
+            });
       res.json({ ...result, extracted_text: noteText });
     } catch (err) {
       res.status(422).json({

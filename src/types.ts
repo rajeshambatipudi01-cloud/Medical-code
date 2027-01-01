@@ -27,6 +27,8 @@ export interface ManifestResponse {
     jurisdiction: string;
     code_system: string;
     release: string;
+    configured?: boolean;
+    endpoint?: string;
     effective_from: string | null;
     effective_to: string | null;
     national_profile_validated: boolean;

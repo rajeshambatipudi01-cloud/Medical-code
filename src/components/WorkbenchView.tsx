@@ -618,7 +618,7 @@ export function WorkbenchView({
               type="button"
               onClick={handleSaveCustomCase}
               disabled={!caseLabelInput.trim() || !noteText.trim()}
-              className="rounded-md bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
+              className="hc-btn-primary rounded-md px-3 py-1.5 text-xs font-medium disabled:opacity-50 cursor-pointer"
             >
               Save Chart
             </button>
@@ -738,7 +738,7 @@ export function WorkbenchView({
             type="button"
             onClick={() => void runExtract()}
             disabled={extractBusy || !noteText.trim()}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="hc-btn-primary inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
             {extractBusy ? 'Extracting…' : 'Extract Clinical Evidence'}
             <ArrowRight className="h-3.5 w-3.5" />
@@ -900,7 +900,7 @@ export function WorkbenchView({
                       <button
                         type="button"
                         onClick={() => setEditingId(null)}
-                        className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap cursor-pointer"
+                        className="hc-btn-primary rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer"
                       >
                         Save Phrase
                       </button>
@@ -1218,7 +1218,7 @@ export function WorkbenchView({
                   <button
                     type="button"
                     onClick={() => applyHint(hint)}
-                    className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    className="hc-btn-primary rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {hint.replaceCodes.length > 0
                       ? `Swap ${hint.replaceCodes.join(', ')} → ${hint.suggestedCode}`

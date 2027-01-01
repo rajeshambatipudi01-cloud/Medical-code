@@ -97,7 +97,7 @@ export function BatchAuditView() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 hc-fade-up">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
@@ -147,7 +147,7 @@ export function BatchAuditView() {
               type="button"
               onClick={() => void runAudit()}
               disabled={busy || !rawInput.trim()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-1.5 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              className="hc-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium disabled:opacity-50 whitespace-nowrap cursor-pointer"
             >
               {busy ? 'Auditing…' : 'Run FY2027 Audit'}
               <ArrowRight className="h-3.5 w-3.5" />
@@ -167,27 +167,27 @@ export function BatchAuditView() {
       {result && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs text-slate-500">Submitted</p>
+            <div className="hc-kpi hc-kpi-sky p-4">
+              <p className="text-xs font-medium text-sky-700">Submitted</p>
               <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900">
                 {result.total_submitted}
               </p>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs text-slate-500">Valid Billable</p>
+            <div className="hc-kpi hc-kpi-emerald p-4">
+              <p className="text-xs font-medium text-emerald-700">Valid Billable</p>
               <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-emerald-700">
                 {result.billable_count}
               </p>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs text-slate-500">Non-Billable Headers</p>
+            <div className="hc-kpi hc-kpi-amber p-4">
+              <p className="text-xs font-medium text-amber-700">Non-Billable Headers</p>
               <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-amber-700">
                 {result.header_count}
               </p>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs text-slate-500">Not Found</p>
-              <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-red-700">
+            <div className="hc-kpi hc-kpi-rose p-4">
+              <p className="text-xs font-medium text-rose-700">Not Found</p>
+              <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-rose-700">
                 {result.not_found_count}
               </p>
             </div>
@@ -224,7 +224,7 @@ export function BatchAuditView() {
                         addCodeToList(hint.suggestedCode);
                       }
                     }}
-                    className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="hc-btn-primary rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {hint.replaceCodes.length > 0
                       ? `Replace ${hint.replaceCodes[0]}`

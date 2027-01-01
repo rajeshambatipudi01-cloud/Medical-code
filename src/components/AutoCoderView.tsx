@@ -318,13 +318,13 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
   })();
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-6 hc-fade-up">
+      <div className="hc-hero-band rounded-2xl p-6 text-white flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+          <h1 className="text-2xl font-semibold tracking-tight text-white">
             Auto-Code &amp; Client Auditor
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1.5 text-sm text-sky-50/90 max-w-2xl">
             Upload a PDF or paste a clinical note to generate sequenced FY2027 codes, inspect inline evidence, review Home Health PDGM grouping, resolve queries live, and export FHIR R4 bundles.
           </p>
         </div>
@@ -343,7 +343,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                 setResult(null);
                 setError('');
               }}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer transition-colors"
+              className="rounded-lg border border-white/25 bg-white/15 px-2.5 py-1.5 font-mono text-xs text-white hover:bg-white/25 backdrop-blur-sm whitespace-nowrap cursor-pointer transition-colors"
             >
               {sc.patientRef}
             </button>
@@ -407,7 +407,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
               type="button"
               onClick={() => void runPipeline({ note_text: noteText })}
               disabled={busy || !noteText.trim()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap cursor-pointer transition-colors"
+              className="hc-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium disabled:opacity-50 whitespace-nowrap cursor-pointer"
             >
               {busy ? 'Analyzing…' : 'Analyze, Code & Audit'}
               <ArrowRight className="h-3.5 w-3.5" />
@@ -537,9 +537,9 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                 key={id}
                 type="button"
                 onClick={() => setOutputTab(id)}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-all ${
                   outputTab === id
-                    ? 'bg-white text-slate-900 shadow-sm'
+                    ? 'bg-gradient-to-r from-teal-600 to-sky-600 text-white shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -735,8 +735,8 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
           {outputTab === 'pdgm' && result.pdgmAnalysis && (
             <div className="space-y-5">
               <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-1">
-                  <p className="text-xs text-slate-500">PDGM Clinical Grouping</p>
+                <div className="hc-kpi hc-kpi-sky p-4 space-y-1">
+                  <p className="text-xs font-medium text-sky-700">PDGM Clinical Grouping</p>
                   <p className="text-base font-semibold text-slate-900">
                     {result.pdgmAnalysis.clinicalGroupShort}
                   </p>
@@ -745,8 +745,8 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-1">
-                  <p className="text-xs text-slate-500">Comorbidity Adjustment Tier</p>
+                <div className="hc-kpi hc-kpi-violet p-4 space-y-1">
+                  <p className="text-xs font-medium text-violet-700">Comorbidity Adjustment Tier</p>
                   <p className="text-base font-semibold text-slate-900">
                     {result.pdgmAnalysis.comorbidityAdjustment}
                   </p>
@@ -755,8 +755,8 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-1">
-                  <p className="text-xs text-slate-500">OASIS-E2 Readiness Signals</p>
+                <div className="hc-kpi hc-kpi-emerald p-4 space-y-1">
+                  <p className="text-xs font-medium text-emerald-700">OASIS-E2 Readiness Signals</p>
                   <p className="font-mono text-base font-semibold tabular-nums text-slate-900">
                     {result.pdgmAnalysis.readinessFoundCount} / {result.pdgmAnalysis.readinessTotalCount}
                   </p>

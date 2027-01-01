@@ -23,15 +23,15 @@ const DEFAULT_GATES: GateConfig = {
   extractorMode: 'expanded_homecare',
 };
 
-const NAV_ITEMS: Array<{ id: NavView; label: string; icon: typeof ClipboardCheck }> = [
-  { id: 'auto', label: 'Auto-Code & Audit', icon: FileCheck2 },
-  { id: 'queue', label: 'Multi-Chart Queue', icon: Layers },
-  { id: 'workbench', label: 'Manual Review', icon: ClipboardCheck },
-  { id: 'browser', label: 'FY2027 Code Browser', icon: BookOpen },
-  { id: 'batch', label: 'Batch Auditor', icon: ListChecks },
-  { id: 'benchmark', label: 'HH Benchmark', icon: Target },
-  { id: 'gates', label: 'Gates & Audit', icon: ShieldCheck },
-  { id: 'em', label: 'E/M Calculator', icon: Calculator },
+const NAV_ITEMS: Array<{ id: NavView; label: string; icon: typeof ClipboardCheck; accent: string }> = [
+  { id: 'auto', label: 'Auto-Code & Audit', icon: FileCheck2, accent: 'text-teal-300' },
+  { id: 'queue', label: 'Multi-Chart Queue', icon: Layers, accent: 'text-sky-300' },
+  { id: 'workbench', label: 'Manual Review', icon: ClipboardCheck, accent: 'text-emerald-300' },
+  { id: 'browser', label: 'FY2027 Code Browser', icon: BookOpen, accent: 'text-indigo-300' },
+  { id: 'batch', label: 'Batch Auditor', icon: ListChecks, accent: 'text-violet-300' },
+  { id: 'benchmark', label: 'HH Benchmark', icon: Target, accent: 'text-amber-300' },
+  { id: 'gates', label: 'Gates & Audit', icon: ShieldCheck, accent: 'text-rose-300' },
+  { id: 'em', label: 'E/M Calculator', icon: Calculator, accent: 'text-cyan-300' },
 ];
 
 export default function App() {
@@ -105,11 +105,11 @@ export default function App() {
   const activeNav = NAV_ITEMS.find((n) => n.id === view) ?? NAV_ITEMS[0];
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+    <div className="flex min-h-screen text-slate-900">
       {/* Sidebar */}
-      <aside className="hidden md:flex md:w-60 md:flex-col border-r border-slate-200 bg-white shrink-0">
-        <div className="flex h-14 items-center border-b border-slate-200 px-5">
-          <span className="text-sm font-semibold tracking-tight text-slate-900 whitespace-nowrap">
+      <aside className="hc-sidebar hidden md:flex md:w-64 md:flex-col text-white shrink-0 shadow-xl">
+        <div className="flex h-14 items-center border-b border-white/10 px-5">
+          <span className="text-sm font-semibold tracking-tight text-white whitespace-nowrap">
             Homecare Coding
           </span>
         </div>
@@ -123,24 +123,24 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setView(item.id)}
-                className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap cursor-pointer transition-all duration-150 ${
                   active
-                    ? 'bg-teal-50 text-teal-900'
-                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                    ? 'bg-gradient-to-r from-teal-500/30 to-sky-500/25 text-white border border-teal-300/35 shadow-sm'
+                    : 'text-slate-200/80 border border-transparent hover:bg-white/10 hover:text-white'
                 }`}
               >
-                <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-teal-700' : 'text-slate-400'}`} />
+                <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-white' : item.accent}`} />
                 {item.label}
               </button>
             );
           })}
         </nav>
 
-        <div className="border-t border-slate-100 p-4 text-[11px] leading-relaxed text-slate-500">
-          <p className="font-medium text-slate-700">Synthetic Testing Mode</p>
+        <div className="border-t border-white/10 p-4 text-[11px] leading-relaxed text-slate-200/80">
+          <p className="font-semibold text-white">Synthetic Testing Mode</p>
           <p className="mt-1">
             {manifest
-              ? `CDC FY2027 · ${manifest.us.billable_records.toLocaleString()} billable codes loaded`
+              ? `CDC FY2027 · ${manifest.us.billable_records.toLocaleString()} billable codes`
               : 'Loading FY2027 index…'}
           </p>
         </div>
@@ -148,24 +148,26 @@ export default function App() {
 
       {/* Main Column */}
       <div className="flex flex-1 flex-col min-w-0">
-        <header className="flex h-14 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 md:px-8 shrink-0">
+        <header className="hc-header-bar sticky top-0 z-20 flex h-14 items-center justify-between gap-4 px-4 md:px-8 shrink-0">
           <div className="flex items-center gap-2 text-xs text-slate-500 min-w-0">
-            <span className="font-medium text-slate-900 md:hidden whitespace-nowrap">
+            <span className="font-semibold text-teal-800 md:hidden whitespace-nowrap">
               Homecare Coding
             </span>
-            <span className="hidden md:inline whitespace-nowrap">Homecare Coding</span>
-            <span aria-hidden="true">/</span>
-            <span className="truncate font-medium text-slate-900">{activeNav.label}</span>
+            <span className="hidden md:inline whitespace-nowrap text-slate-500">Homecare Coding</span>
+            <span aria-hidden="true" className="text-slate-300">/</span>
+            <span className="truncate font-semibold text-slate-900">{activeNav.label}</span>
           </div>
 
-          <div className="flex items-center gap-2 md:hidden overflow-x-auto">
+          <div className="flex items-center gap-1.5 md:hidden overflow-x-auto">
             {NAV_ITEMS.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setView(item.id)}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                  view === item.id ? 'bg-teal-50 text-teal-900' : 'text-slate-600'
+                  view === item.id
+                    ? 'bg-gradient-to-r from-teal-600 to-sky-600 text-white'
+                    : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 {item.label.split(' ')[0]}
@@ -173,8 +175,8 @@ export default function App() {
             ))}
           </div>
 
-          <div className="hidden md:flex items-center gap-4 text-xs text-slate-500 shrink-0">
-            <span className="whitespace-nowrap">
+          <div className="hidden md:flex items-center gap-4 text-xs text-slate-600 shrink-0">
+            <span className="whitespace-nowrap font-medium">
               US ICD-10-CM FY2027 · OASIS-E2
             </span>
           </div>

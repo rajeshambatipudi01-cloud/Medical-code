@@ -68,7 +68,7 @@ export function BenchmarkView() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 hc-fade-up">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
@@ -92,7 +92,7 @@ export function BenchmarkView() {
             type="button"
             onClick={() => void runSuite()}
             disabled={busy}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            className="hc-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium disabled:opacity-50 whitespace-nowrap cursor-pointer"
           >
             <Play className="h-3.5 w-3.5" />
             {busy ? 'Running…' : 'Run Benchmark Suite'}
@@ -138,7 +138,7 @@ export function BenchmarkView() {
               type="button"
               onClick={addCustomCase}
               disabled={!newLabel.trim() || !newNote.trim() || !newExpected.trim()}
-              className="rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
+              className="hc-btn-primary rounded-lg px-3.5 py-1.5 text-xs font-medium disabled:opacity-50 cursor-pointer"
             >
               Save &amp; Evaluate
             </button>
@@ -171,37 +171,37 @@ export function BenchmarkView() {
       {result && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs text-slate-500">Micro Precision</p>
+            <div className="hc-kpi hc-kpi-sky p-4">
+              <p className="text-xs font-medium text-sky-700">Micro Precision</p>
               <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900">
                 {result.micro_precision}%
               </p>
-              <p className="mt-0.5 text-[11px] text-slate-400 font-mono tabular-nums">
+              <p className="mt-0.5 text-[11px] text-slate-500 font-mono tabular-nums">
                 {result.total_tp} TP · {result.total_fp} FP
               </p>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs text-slate-500">Micro Recall</p>
+            <div className="hc-kpi hc-kpi-teal p-4">
+              <p className="text-xs font-medium text-teal-700">Micro Recall</p>
               <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900">
                 {result.micro_recall}%
               </p>
-              <p className="mt-0.5 text-[11px] text-slate-400 font-mono tabular-nums">
+              <p className="mt-0.5 text-[11px] text-slate-500 font-mono tabular-nums">
                 {result.total_tp} TP · {result.total_fn} FN
               </p>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs text-slate-500">Micro F1 Score</p>
-              <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-teal-800">
+            <div className="hc-kpi hc-kpi-violet p-4">
+              <p className="text-xs font-medium text-violet-700">Micro F1 Score</p>
+              <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-violet-800">
                 {result.micro_f1}%
               </p>
-              <p className="mt-0.5 text-[11px] text-slate-400">{result.case_count} test charts</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">{result.case_count} test charts</p>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs text-slate-500">Safety Trap Avoidance</p>
+            <div className="hc-kpi hc-kpi-emerald p-4">
+              <p className="text-xs font-medium text-emerald-700">Safety Trap Avoidance</p>
               <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-emerald-700">
                 {result.safety_trap_avoidance}%
               </p>
-              <p className="mt-0.5 text-[11px] text-slate-400 font-mono tabular-nums">
+              <p className="mt-0.5 text-[11px] text-slate-500 font-mono tabular-nums">
                 {result.safety_passed} / {result.safety_checked} avoided
               </p>
             </div>

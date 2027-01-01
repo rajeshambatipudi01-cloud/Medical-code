@@ -139,7 +139,7 @@ export function GatesAuditView({
           <button
             type="button"
             onClick={applySyntheticSandbox}
-            className="rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-teal-800 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="hc-btn-primary rounded-lg px-3.5 py-2 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
           >
             Enable Synthetic Testing
           </button>
