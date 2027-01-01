@@ -1,6 +1,7 @@
 import { extractText } from 'unpdf';
 import type { Icd10CmIndex, ValidationIssue } from './icdIndex.ts';
 import { extractEvidenceFromText } from './extractor.ts';
+import { resolveSupportedClinicalCodes } from './clinicalRules.ts';
 import type { ExtractedEvidence } from './extractor.ts';
 import { analyzeCombinationAndCompanionHints } from './combinationRules.ts';
 import { calculateOfficeOutpatientEm } from './emCalculator.ts';
@@ -385,6 +386,8 @@ export function runFullCodingPipeline(
   const excludedForSafety: PipelineResult['excludedForSafety'] = [];
   const unmatchedConditions: PipelineResult['unmatchedConditions'] = [];
   const selectedMap = new Map<string, PipelineCodeRow>();
+  const supportedClinicalCodes = resolveSupportedClinicalCodes(index, noteText);
+  const supportedCodeSet = new Set(supportedClinicalCodes.map((item) => item.code));
 
   // Match active non-negated, non-historical, non-uncertain conditions to official FY2027 billable codes
   for (const item of conditions) {
@@ -398,6 +401,23 @@ export function runFullCodingPipeline(
         sourceLocation: item.source_location,
         sourceSnippet: item.source_snippet,
       });
+      continue;
+    }
+
+    const candidate = item.candidate_text.trim().toLowerCase();
+    // Generic wound/ulcer/heart-failure/CKD tokens are not sufficiently specific
+    // when a more precise supported phrase was found elsewhere in the note.
+    if (
+      (candidate === 'wound' || candidate === 'pressure ulcer') &&
+      (supportedCodeSet.has('L89.151') || supportedCodeSet.has('L89.152') || supportedCodeSet.has('L89.153') || supportedCodeSet.has('L89.154') || supportedCodeSet.has('L89.150') || supportedCodeSet.has('L89.156'))
+    ) continue;
+    if (candidate === 'heart failure' && supportedCodeSet.has('I50.22')) continue;
+    if (candidate === 'chronic kidney disease' && [...supportedCodeSet].some((code) => code.startsWith('N18.3'))) continue;
+    if (candidate === 'type 2 diabetes mellitus' && supportedCodeSet.has('E11.65')) continue;
+
+    // A bare "wound" phrase cannot safely select an infectious or anatomical diagnosis.
+    if (candidate === 'wound') {
+      unmatchedConditions.push({ text: item.candidate_text, sourceLocation: item.source_location, suggestions: [] });
       continue;
     }
 
@@ -443,6 +463,31 @@ export function runFullCodingPipeline(
       hasExcludes1: (detail?.rules.excludes1.length ?? 0) > 0,
       hasCodeFirst: (detail?.rules.codeFirst.length ?? 0) > 0,
       hasUseAdditional: (detail?.rules.useAdditionalCode.length ?? 0) > 0,
+    });
+  }
+
+  // Add only exact high-specificity concepts whose codes exist in the pinned FY2027 index.
+  for (const supported of supportedClinicalCodes) {
+    if (selectedMap.has(supported.code)) continue;
+    const detail = index.getByCode(supported.code);
+    if (!detail) continue;
+    selectedMap.set(supported.code, {
+      sequence: 0,
+      oasisSlot: '',
+      code: detail.record.code,
+      title: detail.record.longDesc,
+      billable: detail.record.billable,
+      parentCode: detail.record.parentCode,
+      matchMethod: 'supported_clinical_specificity_rule',
+      score: 100,
+      evidenceText: supported.evidenceText,
+      sourceLocation: supported.sourceLocation,
+      sourceSnippet: supported.sourceSnippet,
+      origin: 'extracted',
+      specificityFlag: /\\bunspecified\\b/i.test(detail.record.longDesc),
+      hasExcludes1: detail.rules.excludes1.length > 0,
+      hasCodeFirst: detail.rules.codeFirst.length > 0,
+      hasUseAdditional: detail.rules.useAdditionalCode.length > 0,
     });
   }
 
