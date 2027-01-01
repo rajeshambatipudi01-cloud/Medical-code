@@ -253,7 +253,7 @@ function inferEmEstimate(
 ): PipelineResult['emEstimate'] {
   if (codes.length === 0) return null;
   // This estimator only covers office/outpatient E/M. Do not emit 99202–99215 for a home-health or residence encounter.
-  if (/\\b(?:home health|homecare|home care|skilled nursing|start of care|home visit)\\b/i.test(noteText)) return null;
+  if (/\b(?:home health|homecare|home care|skilled nursing|start of care|home visit)\b/i.test(noteText)) return null;
 
   const basis: string[] = [];
   const chronicPrefixes = ['E11', 'E10', 'I10', 'I11', 'I12', 'I13', 'I50', 'J44', 'N18', 'I48', 'E03', 'M15', 'M16', 'M17', 'L89'];
