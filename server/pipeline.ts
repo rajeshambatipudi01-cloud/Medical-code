@@ -205,7 +205,7 @@ function buildFhirR4Bundle(
         id: `med-${idx + 1}`,
         status: 'active',
         medicationCodeableConcept: { text: med.candidate_text },
-        subject: { reference: `urn:uuid:${patientId}` },
+        subject: { reference: patientUrn },
       },
     });
   });
@@ -228,7 +228,7 @@ function buildFhirR4Bundle(
           },
         ],
         code: { text: vital.candidate_text },
-        subject: { reference: `urn:uuid:${patientId}` },
+        subject: { reference: patientUrn },
         effectiveDateTime: serviceDate,
       },
     });
@@ -488,7 +488,7 @@ export function runFullCodingPipeline(
       sourceLocation: supported.sourceLocation,
       sourceSnippet: supported.sourceSnippet,
       origin: 'extracted',
-      specificityFlag: /\\bunspecified\\b/i.test(detail.record.longDesc),
+      specificityFlag: /\bunspecified\b/i.test(detail.record.longDesc),
       hasExcludes1: detail.rules.excludes1.length > 0,
       hasCodeFirst: detail.rules.codeFirst.length > 0,
       hasUseAdditional: detail.rules.useAdditionalCode.length > 0,
