@@ -51,8 +51,9 @@ export function resolveSupportedClinicalCodes(
     const ckd = normalizedNote.match(/\bchronic kidney disease\s+stage\s+3\s*([ab])?\b/i);
     if (ckd) {
       const phrase = ckd[0];
-      const contextStart = Math.max(0, ckd.index - 120);
-      const context = normalizedNote.slice(contextStart, ckd.index + phrase.length);
+      const matchIndex = ckd.index ?? normalizedNote.indexOf(phrase);
+      const contextStart = Math.max(0, matchIndex - 120);
+      const context = normalizedNote.slice(contextStart, matchIndex + phrase.length);
       const contextIsUnsafe = /\b(?:no|denies|without|negative for|ruled out|not present|no history of|possible|probable|suspected|questionable|rule out|r\/o|likely|differential|history of|past medical history|previously|prior|resolved|remote history)\b/i.test(context);
       if (!contextIsUnsafe) {
         const stageCode = ckd[1]?.toLowerCase() === 'a' ? 'N18.31' : ckd[1]?.toLowerCase() === 'b' ? 'N18.32' : 'N18.30';
