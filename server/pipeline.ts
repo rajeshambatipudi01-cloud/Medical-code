@@ -85,11 +85,26 @@ export async function extractTextFromPdfBase64(
 ): Promise<{ text: string; pageCount: number }> {
   const clean = base64.replace(/^data:application\/pdf;base64,/i, '').trim();
   if (!clean) throw new Error('PDF file payload is empty.');
-  const buffer = Buffer.from(clean, 'base64');
-  if (buffer.length < 4 || buffer.subarray(0, 4).toString('ascii') !== '%PDF') {
+  let binary: string;
+  try {
+    binary = atob(clean);
+  } catch {
+    throw new Error('Uploaded file payload is not valid base64.');
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  if (
+    bytes.length < 4 ||
+    bytes[0] !== 0x25 || // %
+    bytes[1] !== 0x50 || // P
+    bytes[2] !== 0x44 || // D
+    bytes[3] !== 0x46    // F
+  ) {
     throw new Error('Uploaded file does not have a valid PDF header.');
   }
-  const { totalPages, text } = await extractText(new Uint8Array(buffer), {
+  const { totalPages, text } = await extractText(bytes, {
     mergePages: false,
   });
   const pages = Array.isArray(text) ? text : [String(text ?? '')];

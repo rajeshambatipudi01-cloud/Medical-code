@@ -1,4 +1,4 @@
-name: Deploy GitHub Pages (Static Playbook)
+name: Deploy GitHub Pages (Full FY2027 Workbench)
 
 on:
   push:

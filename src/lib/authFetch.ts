@@ -14,7 +14,16 @@ export function setOnUnauthorized(handler: (() => void) | null): void {
   onUnauthorizedHandler = handler;
 }
 
+const IS_STATIC_MODE = import.meta.env.VITE_STATIC_MODE === 'true';
+
 export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  if (IS_STATIC_MODE) {
+    const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (urlStr.startsWith('/api/') || urlStr.includes('/api/')) {
+      const { handleStaticApi } = await import('./staticApi');
+      return handleStaticApi(input, init);
+    }
+  }
   const headers = new Headers(init.headers);
   if (!headers.has('X-Requested-With')) {
     headers.set('X-Requested-With', 'fetch');

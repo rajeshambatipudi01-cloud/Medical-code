@@ -41,7 +41,7 @@ const NAV_ITEMS: Array<{ id: NavView; label: string; icon: typeof ClipboardCheck
 ];
 
 export default function App() {
-  const [view, setView] = useState<NavView>(IS_STATIC_MODE ? 'playbook' : 'auto');
+  const [view, setView] = useState<NavView>('auto');
   const [manifest, setManifest] = useState<ManifestResponse | null>(null);
   const [gates, setGates] = useState<GateConfig>(() => {
     try {
@@ -107,7 +107,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (IS_STATIC_MODE || !authenticated) return;
+    if (!authenticated) return;
     authFetch('/api/manifest')
       .then((res) => (res.ok ? res.json() : null))
       .then((data: ManifestResponse | null) => {
@@ -202,9 +202,7 @@ export default function App() {
     );
   };
 
-  const visibleNavItems = IS_STATIC_MODE
-    ? NAV_ITEMS.filter((n) => n.id === 'playbook')
-    : NAV_ITEMS;
+  const visibleNavItems = NAV_ITEMS;
   const activeNav = visibleNavItems.find((n) => n.id === view) ?? visibleNavItems[0];
 
   if (!IS_STATIC_MODE && authLoading) {
@@ -273,14 +271,12 @@ export default function App() {
 
         <div className="border-t border-white/10 p-4 text-[11px] leading-relaxed text-slate-200/80">
           <p className="font-semibold text-white">
-            {IS_STATIC_MODE ? 'GitHub Pages Static Mode' : 'Synthetic Testing Mode'}
+            {IS_STATIC_MODE ? 'Browser-Local Mode' : 'Synthetic Testing Mode'}
           </p>
           <p className="mt-1">
-            {IS_STATIC_MODE
-              ? 'My Playbook runs 100% locally in your browser.'
-              : manifest
-                ? `CDC FY2027 · ${manifest.us.billable_records.toLocaleString()} billable codes`
-                : 'Loading FY2027 index…'}
+            {manifest
+              ? `CDC FY2027 · ${manifest.us.billable_records.toLocaleString()} billable codes`
+              : 'Loading FY2027 index…'}
           </p>
         </div>
       </aside>
@@ -339,7 +335,7 @@ export default function App() {
 
           <div className="hidden md:flex items-center gap-3 text-xs text-slate-600 shrink-0">
             <span className="whitespace-nowrap font-medium">
-              {IS_STATIC_MODE ? 'Personal Playbook · Browser Local' : 'US ICD-10-CM FY2027 · OASIS-E2'}
+              {IS_STATIC_MODE ? 'US ICD-10-CM FY2027 · Browser Local' : 'US ICD-10-CM FY2027 · OASIS-E2'}
             </span>
             {!IS_STATIC_MODE && (
               <>

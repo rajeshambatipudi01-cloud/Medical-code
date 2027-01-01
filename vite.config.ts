@@ -26,6 +26,24 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          if (process.env.GITHUB_PAGES === 'true' || process.env.VITE_STATIC_MODE === 'true') {
+            const srcData = path.resolve(__dirname, 'data');
+            const distData = path.resolve(distDir, 'data');
+            const dataFiles = [
+              'icd10cm-fy2027-manifest.json',
+              'icd10cm-fy2027-rules.json',
+              'icd10cm-fy2027.tsv',
+            ];
+            if (fs.existsSync(distDir) && fs.existsSync(srcData)) {
+              fs.mkdirSync(distData, {recursive: true});
+              for (const file of dataFiles) {
+                const from = path.join(srcData, file);
+                if (fs.existsSync(from)) {
+                  fs.copyFileSync(from, path.join(distData, file));
+                }
+              }
+            }
+          }
         },
       },
     ],
