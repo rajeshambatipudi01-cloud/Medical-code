@@ -36,3 +36,8 @@ test('OASIS readiness recognizes homebound, plan-of-care, and functional evidenc
   assert.equal(byId.get('plan-of-care'), true);
   assert.equal(byId.get('functional'), true);
 });
+
+test('documented CKD stage 3 without a/b maps to N18.30', () => {
+  const codes = resolveSupportedClinicalCodes(fakeIndex, 'Assessment: chronic kidney disease stage 3.').map((item) => item.code);
+  assert.deepEqual(codes, ['N18.30']);
+});
