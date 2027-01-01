@@ -387,7 +387,14 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
   };
 
   const handleSignOffAndSave = () => {
-    if (!result) return;
+    if (
+      !result ||
+      result.auditorStatus !== 'PASS' ||
+      result.clinicianQueries.length > 0 ||
+      result.unmatchedConditions.length > 0 ||
+      result.pdgmAnalysis?.m1021Acceptable === false ||
+      result.auditorChecks.some((check) => check.status !== 'pass')
+    ) return;
     const next = saveReviewSnapshot({ patientRef, serviceDate, result });
     setSavedReviews(next);
     setSignedToast(true);
@@ -675,7 +682,9 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                 <button
                   type="button"
                   onClick={handleSignOffAndSave}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-900 hover:bg-emerald-100 whitespace-nowrap cursor-pointer"
+                  disabled={result.auditorStatus !== 'PASS' || result.clinicianQueries.length > 0 || result.unmatchedConditions.length > 0 || result.pdgmAnalysis?.m1021Acceptable === false || result.auditorChecks.some((check) => check.status !== 'pass')}
+                  title="Sign-off is available only when all audit checks pass and no coding queries or unmatched diagnoses remain."
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-900 hover:bg-emerald-100 whitespace-nowrap cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {signedToast ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <ClipboardCheck className="h-3.5 w-3.5" />}
                   {signedToast ? 'Saved to History' : 'Sign Off & Save'}
@@ -1335,7 +1344,8 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                         <p className="capitalize font-medium text-teal-800">
                           {result.emEstimate.mdm_level} MDM
                         </p>
-                        <p className="font-mono tabular-nums mt-0.5">
+                        <p className="mt-0.5 text-[10px] text-slate-400">Typical time range (not recorded visit time)</p>
+                        <p className="font-mono tabular-nums">
                           {result.emEstimate.typical_time_range_minutes} min
                         </p>
                       </div>
@@ -1372,7 +1382,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                     </p>
                   </>
                 ) : (
-                  <p className="text-xs text-slate-500">No active diagnosis codes to estimate E/M complexity.</p>
+                  <p className="text-xs text-slate-500">No office/outpatient E/M estimate is produced for home-health or residence encounters, or when the documentation is insufficient.</p>
                 )}
               </div>
 
