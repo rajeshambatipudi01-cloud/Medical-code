@@ -4,6 +4,8 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+const rootDir = import.meta.dirname;
+
 export default defineConfig(() => {
   return {
     base: process.env.GITHUB_PAGES === 'true' ? './' : '/',
@@ -20,14 +22,14 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(rootDir, 'dist');
+          const srcAssets = path.resolve(rootDir, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
           if (process.env.GITHUB_PAGES === 'true' || process.env.VITE_STATIC_MODE === 'true') {
-            const srcData = path.resolve(__dirname, 'data');
+            const srcData = path.resolve(rootDir, 'data');
             const distData = path.resolve(distDir, 'data');
             const dataFiles = [
               'icd10cm-fy2027-manifest.json',
@@ -55,7 +57,7 @@ export default defineConfig(() => {
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(rootDir, '.'),
       },
     },
     server: {
