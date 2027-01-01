@@ -1,4 +1,5 @@
 import { extractText } from 'unpdf';
+import { randomUUID } from 'node:crypto';
 import type { Icd10CmIndex, ValidationIssue } from './icdIndex.ts';
 import { extractEvidenceFromText } from './extractor.ts';
 import { resolveSupportedClinicalCodes } from './clinicalRules.ts';
@@ -133,9 +134,10 @@ function buildFhirR4Bundle(
   vitals: ExtractedEvidence[],
 ): Record<string, unknown> {
   const patientId = `patient-${patientRef.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  const patientUrn = `urn:uuid:${randomUUID()}`;
   const entries: Array<Record<string, unknown>> = [
     {
-      fullUrl: `urn:uuid:${patientId}`,
+      fullUrl: patientUrn,
       resource: {
         resourceType: 'Patient',
         id: patientId,
@@ -146,7 +148,7 @@ function buildFhirR4Bundle(
 
   for (const row of codes) {
     entries.push({
-      fullUrl: `urn:uuid:condition-${row.sequence}-${row.code}`,
+      fullUrl: `urn:uuid:${randomUUID()}`,
       resource: {
         resourceType: 'Condition',
         id: `condition-${row.sequence}-${row.code.replace(/\./g, '')}`,
@@ -188,7 +190,7 @@ function buildFhirR4Bundle(
           ],
           text: row.title,
         },
-        subject: { reference: `urn:uuid:${patientId}` },
+        subject: { reference: patientUrn },
         recordedDate: serviceDate,
         note: [{ text: `Source: ${row.sourceLocation} · Evidence: "${row.evidenceText}"` }],
       },
@@ -197,7 +199,7 @@ function buildFhirR4Bundle(
 
   medications.slice(0, 20).forEach((med, idx) => {
     entries.push({
-      fullUrl: `urn:uuid:med-${idx + 1}`,
+      fullUrl: `urn:uuid:${randomUUID()}`,
       resource: {
         resourceType: 'MedicationStatement',
         id: `med-${idx + 1}`,
@@ -210,7 +212,7 @@ function buildFhirR4Bundle(
 
   vitals.slice(0, 20).forEach((vital, idx) => {
     entries.push({
-      fullUrl: `urn:uuid:obs-${idx + 1}`,
+      fullUrl: `urn:uuid:${randomUUID()}`,
       resource: {
         resourceType: 'Observation',
         id: `obs-${idx + 1}`,
@@ -250,6 +252,8 @@ function inferEmEstimate(
   vitals: ExtractedEvidence[],
 ): PipelineResult['emEstimate'] {
   if (codes.length === 0) return null;
+  // This estimator only covers office/outpatient E/M. Do not emit 99202–99215 for a home-health or residence encounter.
+  if (/\\b(?:home health|homecare|home care|skilled nursing|start of care|home visit)\\b/i.test(noteText)) return null;
 
   const basis: string[] = [];
   const chronicPrefixes = ['E11', 'E10', 'I10', 'I11', 'I12', 'I13', 'I50', 'J44', 'N18', 'I48', 'E03', 'M15', 'M16', 'M17', 'L89'];
