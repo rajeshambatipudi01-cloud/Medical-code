@@ -1,0 +1,18 @@
+{
+  "jurisdiction": "US",
+  "code_system": "ICD-10-CM",
+  "release": "FY2027",
+  "publisher": "CDC/NCHS",
+  "effective_from": "2026-10-01",
+  "effective_to": "2027-09-30",
+  "source_artifact": "icd10cm-code-descriptions-2027.zip",
+  "source_zip_sha256": "93e3ad6004badf470c55bfe679b748ae88fd9b2b421851e409eec382c7713b9a",
+  "order_file_sha256": "38981fb2c1226e2b92393cef7d921d2293494dd184b5ad039dde08e4b364265f",
+  "total_records": 98403,
+  "billable_records": 74879,
+  "header_records": 23524,
+  "note": "Extracted from official CDC FY2027 order file in rajeshambatipudi01-cloud/homecare-coding-v2 for synthetic testing and candidate exploration. Not clinically validated for production claims.",
+  "tabular_xml_file": "icd10cm-tabular_-2027.xml",
+  "tabular_xml_sha256": "d778c97a5bb9da7d71645610e277f8db3bd302befa3b08d71dd5043715a74b2a",
+  "codes_with_rules": 10100
+}

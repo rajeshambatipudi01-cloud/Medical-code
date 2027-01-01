@@ -1,0 +1,6 @@
+{
+  "name": "Homecare Coding Workbench",
+  "description": "Interactive synthetic-testing workbench for dual-jurisdiction homecare clinical evidence extraction, human review, gate inspection, and official CDC FY2027 ICD-10-CM code candidate matching.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
