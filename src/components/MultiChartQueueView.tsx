@@ -1,8 +1,22 @@
 import { authFetch } from '../lib/authFetch';
 import { Fragment, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
-import { FileUp, Play, Download, Trash2, Search, FileCode2, ChevronDown, ChevronUp } from 'lucide-react';
+import {
+  FileUp,
+  Play,
+  Download,
+  Trash2,
+  Search,
+  FileCode2,
+  ChevronDown,
+  ChevronUp,
+  ClipboardList,
+  CheckCircle2,
+  X,
+} from 'lucide-react';
 import { SYNTHETIC_CASES } from '../data/syntheticCases';
+import { extractTextFromImageFile, isSupportedImageFile } from '../lib/ocr';
+import { saveReviewSnapshot } from '../lib/reviewHistory';
 import type { Jurisdiction, PipelineResponse } from '../types';
 
 interface QueueItem {
@@ -13,9 +27,31 @@ interface QueueItem {
   serviceDate: string;
   noteText?: string;
   pdfBase64?: string;
+  imageFile?: File;
   status: 'queued' | 'processing' | 'done' | 'error';
   error?: string;
   result?: PipelineResponse;
+  signedOff?: boolean;
+}
+
+interface BatchProgress {
+  current: number;
+  total: number;
+  patientRef: string;
+  stageLabel: string;
+  ocrPercent?: number;
+}
+
+function escapeCsvCell(value: string): string {
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function splitBulkNotes(raw: string): string[] {
+  return raw
+    .split(/^\s*(?:---+|===+)\s*$/m)
+    .map((chunk) => chunk.trim())
+    .filter((chunk) => chunk.length > 0);
 }
 
 interface MultiChartQueueViewProps {
@@ -25,14 +61,23 @@ interface MultiChartQueueViewProps {
 export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
   const [items, setItems] = useState<QueueItem[]>([]);
   const [running, setRunning] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<BatchProgress | null>(null);
+  const [uploadJurisdiction, setUploadJurisdiction] = useState<Jurisdiction>('US');
+  const [defaultServiceDate, setDefaultServiceDate] = useState('2027-01-15');
+  const [showBulkPaste, setShowBulkPaste] = useState(false);
+  const [bulkText, setBulkText] = useState('');
+  const [bulkPrefix, setBulkPrefix] = useState('BULK');
+  const [signOffNotice, setSignOffNotice] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pass' | 'review' | 'fail'>('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
+  const parsedBulkChunks = splitBulkNotes(bulkText);
+
   const loadSampleBatch = () => {
     const sampleItems: QueueItem[] = SYNTHETIC_CASES.map((sc) => ({
-      id: `${sc.id}-${Date.now()}`,
+      id: `${sc.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       fileName: `${sc.patientRef}.txt`,
       patientRef: sc.patientRef,
       jurisdiction: sc.jurisdiction,
@@ -41,6 +86,30 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
       status: 'queued',
     }));
     setItems((prev) => [...sampleItems, ...prev]);
+    setSignOffNotice(null);
+  };
+
+  const handleAddBulkPaste = () => {
+    if (parsedBulkChunks.length === 0) return;
+    const prefix = bulkPrefix.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 14) || 'BULK';
+    const stamp = Date.now();
+    const added: QueueItem[] = parsedBulkChunks.map((text, idx) => {
+      const ref = `${prefix}-${String(idx + 1).padStart(2, '0')}`;
+      return {
+        id: `${ref}-${stamp}-${idx}`,
+        fileName: `${ref}.txt (pasted)`,
+        patientRef: ref,
+        jurisdiction: uploadJurisdiction,
+        serviceDate: defaultServiceDate || '2027-01-15',
+        noteText: text,
+        status: 'queued',
+      };
+    });
+    setItems((prev) => [...added, ...prev]);
+    setBulkText('');
+    setShowBulkPaste(false);
+    setSignOffNotice(null);
+    onLogAudit('queue.bulk_paste', `Queued ${added.length} pasted chart(s) (${uploadJurisdiction})`, uploadJurisdiction);
   };
 
   const handleFiles = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -51,6 +120,7 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
     for (const file of files) {
       const baseRef = file.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 24) || 'CHART';
       const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+      const isImage = isSupportedImageFile(file);
       if (isPdf) {
         const base64 = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
@@ -62,9 +132,19 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
           id: `${baseRef}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           fileName: file.name,
           patientRef: baseRef,
-          jurisdiction: 'US',
-          serviceDate: '2027-01-15',
+          jurisdiction: uploadJurisdiction,
+          serviceDate: defaultServiceDate || '2027-01-15',
           pdfBase64: base64,
+          status: 'queued',
+        });
+      } else if (isImage) {
+        added.push({
+          id: `${baseRef}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          fileName: `${file.name} (OCR)`,
+          patientRef: baseRef,
+          jurisdiction: uploadJurisdiction,
+          serviceDate: defaultServiceDate || '2027-01-15',
+          imageFile: file,
           status: 'queued',
         });
       } else {
@@ -73,14 +153,15 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
           id: `${baseRef}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           fileName: file.name,
           patientRef: baseRef,
-          jurisdiction: 'US',
-          serviceDate: '2027-01-15',
+          jurisdiction: uploadJurisdiction,
+          serviceDate: defaultServiceDate || '2027-01-15',
           noteText: text,
           status: 'queued',
         });
       }
     }
     setItems((prev) => [...added, ...prev]);
+    setSignOffNotice(null);
     e.target.value = '';
   };
 
@@ -88,18 +169,56 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
     const pending = items.filter((i) => i.status === 'queued' || i.status === 'error');
     if (pending.length === 0) return;
     setRunning(true);
+    setSignOffNotice(null);
 
     let completedCount = 0;
-    for (const item of pending) {
+    for (let idx = 0; idx < pending.length; idx += 1) {
+      const item = pending[idx];
+      setBatchProgress({
+        current: idx + 1,
+        total: pending.length,
+        patientRef: item.patientRef,
+        stageLabel: item.imageFile ? 'Running local OCR…' : 'Auditing chart…',
+        ocrPercent: item.imageFile ? 5 : undefined,
+      });
       setItems((prev) =>
         prev.map((row) => (row.id === item.id ? { ...row, status: 'processing', error: undefined } : row)),
       );
       try {
+        let resolvedNoteText = item.noteText ?? '';
+        let ocrCompleted = false;
+
+        if (item.imageFile) {
+          resolvedNoteText = await extractTextFromImageFile(item.imageFile, (label, percent) => {
+            setBatchProgress({
+              current: idx + 1,
+              total: pending.length,
+              patientRef: item.patientRef,
+              stageLabel: `OCR: ${label}`,
+              ocrPercent: percent,
+            });
+          });
+          ocrCompleted = true;
+          setItems((prev) =>
+            prev.map((row) =>
+              row.id === item.id ? { ...row, noteText: resolvedNoteText, imageFile: undefined } : row,
+            ),
+          );
+          setBatchProgress({
+            current: idx + 1,
+            total: pending.length,
+            patientRef: item.patientRef,
+            stageLabel: 'Auditing extracted OCR text…',
+          });
+        }
+
         const res = await authFetch('/api/pipeline/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            ...(item.pdfBase64 ? { pdf_base64: item.pdfBase64 } : { note_text: item.noteText ?? '' }),
+            ...(item.pdfBase64 && !ocrCompleted
+              ? { pdf_base64: item.pdfBase64 }
+              : { note_text: resolvedNoteText }),
             jurisdiction: item.jurisdiction,
             service_date: item.serviceDate,
             patient_ref: item.patientRef,
@@ -109,7 +228,11 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
         if (!res.ok) throw new Error(json.error ?? 'Chart processing failed.');
         completedCount += 1;
         setItems((prev) =>
-          prev.map((row) => (row.id === item.id ? { ...row, status: 'done', result: json } : row)),
+          prev.map((row) =>
+            row.id === item.id
+              ? { ...row, status: 'done', result: json, signedOff: false }
+              : row,
+          ),
         );
       } catch (err) {
         setItems((prev) =>
@@ -122,11 +245,48 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
       }
     }
 
-    onLogAudit('queue.completed', `Processed ${completedCount}/${pending.length} charts in multi-chart queue`, 'US');
+    onLogAudit(
+      'queue.completed',
+      `Processed ${completedCount}/${pending.length} charts in multi-chart queue`,
+      uploadJurisdiction,
+    );
+    setBatchProgress(null);
     setRunning(false);
   };
 
+  const handleRemoveItem = (id: string) => {
+    setItems((prev) => prev.filter((row) => row.id !== id));
+    if (expandedId === id) setExpandedId(null);
+  };
+
+  const handleBulkSignOff = () => {
+    const eligible = items.filter((i) => i.status === 'done' && i.result && !i.signedOff);
+    if (eligible.length === 0) return;
+
+    for (const item of eligible) {
+      saveReviewSnapshot({
+        patientRef: item.patientRef,
+        serviceDate: item.serviceDate,
+        result: item.result!,
+      });
+    }
+
+    const signedIds = new Set(eligible.map((e) => e.id));
+    setItems((prev) =>
+      prev.map((row) => (signedIds.has(row.id) ? { ...row, signedOff: true } : row)),
+    );
+    setSignOffNotice(
+      `Saved ${eligible.length} completed chart${eligible.length === 1 ? '' : 's'} to Signed-Off Shift History.`,
+    );
+    onLogAudit(
+      'queue.bulk_signoff',
+      `Signed off ${eligible.length} chart(s) to Shift History`,
+      uploadJurisdiction,
+    );
+  };
+
   const doneItems = items.filter((i) => i.status === 'done' && i.result);
+  const unsignedDoneCount = doneItems.filter((i) => !i.signedOff).length;
   const passCount = doneItems.filter((i) => i.result?.auditorStatus === 'PASS').length;
   const reviewCount = doneItems.filter((i) => i.result?.auditorStatus === 'PASS_WITH_REVIEW').length;
   const failCount = doneItems.filter(
@@ -171,34 +331,34 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
       if (r.codes.length === 0) {
         rows.push(
           [
-            item.patientRef,
-            `"${item.fileName}"`,
-            r.jurisdiction,
-            r.auditorStatus,
-            `"${r.pdgmAnalysis?.clinicalGroup ?? 'Blocked'}"`,
-            r.pdgmAnalysis?.comorbidityAdjustment ?? 'None',
+            escapeCsvCell(item.patientRef),
+            escapeCsvCell(item.fileName),
+            escapeCsvCell(r.jurisdiction),
+            escapeCsvCell(r.auditorStatus),
+            escapeCsvCell(r.pdgmAnalysis?.clinicalGroup ?? 'Blocked'),
+            escapeCsvCell(r.pdgmAnalysis?.comorbidityAdjustment ?? 'None'),
             '',
             '',
             '',
-            '"No billable codes generated"',
-            r.emEstimate?.code ?? '',
+            escapeCsvCell('No billable codes generated'),
+            escapeCsvCell(r.emEstimate?.code ?? ''),
           ].join(','),
         );
       } else {
         for (const c of r.codes) {
           rows.push(
             [
-              item.patientRef,
-              `"${item.fileName}"`,
-              r.jurisdiction,
-              r.auditorStatus,
-              `"${r.pdgmAnalysis?.clinicalGroup ?? ''}"`,
-              r.pdgmAnalysis?.comorbidityAdjustment ?? 'None',
+              escapeCsvCell(item.patientRef),
+              escapeCsvCell(item.fileName),
+              escapeCsvCell(r.jurisdiction),
+              escapeCsvCell(r.auditorStatus),
+              escapeCsvCell(r.pdgmAnalysis?.clinicalGroup ?? ''),
+              escapeCsvCell(r.pdgmAnalysis?.comorbidityAdjustment ?? 'None'),
               String(c.sequence),
-              `"${c.oasisSlot}"`,
-              c.code,
-              `"${c.title.replace(/"/g, '""')}"`,
-              r.emEstimate?.code ?? '',
+              escapeCsvCell(c.oasisSlot),
+              escapeCsvCell(c.code),
+              escapeCsvCell(c.title),
+              escapeCsvCell(r.emEstimate?.code ?? ''),
             ].join(','),
           );
         }
@@ -243,16 +403,33 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
             Multi-Chart Audit Queue
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Drop multiple PDF or TXT clinical charts to auto-code, classify Home Health PDGM groups, surface clinician queries, and export batch EMR bundles.
+            Upload multiple PDF, TXT, or chart photo (OCR) files, or bulk paste notes separated by <span className="font-mono text-slate-800">---</span> to auto-code, classify PDGM groups, sign off in bulk, and export EMR bundles.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
+            {(['US', 'IN'] as const).map((jur) => (
+              <button
+                key={jur}
+                type="button"
+                disabled={running}
+                onClick={() => setUploadJurisdiction(jur)}
+                className={`rounded-md px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                  uploadJurisdiction === jur
+                    ? 'bg-teal-700 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {jur}
+              </button>
+            ))}
+          </div>
           <input
             ref={fileRef}
             type="file"
             multiple
-            accept=".pdf,.txt,.md,application/pdf,text/plain"
+            accept=".pdf,.txt,.md,.png,.jpg,.jpeg,.webp,.bmp,application/pdf,text/plain,image/*"
             className="hidden"
             onChange={handleFiles}
           />
@@ -262,7 +439,20 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
             disabled={running}
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap cursor-pointer"
           >
-            Load 3 Sample Charts
+            Load 3 Samples
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowBulkPaste((v) => !v)}
+            disabled={running}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium disabled:opacity-50 whitespace-nowrap cursor-pointer ${
+              showBulkPaste
+                ? 'border-teal-700 bg-teal-50 text-teal-900'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <ClipboardList className="h-3.5 w-3.5" />
+            Bulk Paste
           </button>
           <button
             type="button"
@@ -271,7 +461,7 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap cursor-pointer"
           >
             <FileUp className="h-3.5 w-3.5" />
-            Add PDF / TXT Files
+            Add Files / Photos
           </button>
           <button
             type="button"
@@ -284,6 +474,134 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
           </button>
         </div>
       </div>
+
+      {/* Live Batch Progress Bar */}
+      {batchProgress && (
+        <div className="rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-teal-950">
+              Processing {batchProgress.current} / {batchProgress.total}:{' '}
+              <span className="font-mono">{batchProgress.patientRef}</span>
+            </span>
+            <span className="font-mono text-[11px] tabular-nums text-teal-800">
+              {batchProgress.stageLabel}
+              {typeof batchProgress.ocrPercent === 'number' ? ` (${batchProgress.ocrPercent}%)` : ''}
+            </span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-teal-100">
+            <div
+              className="h-full rounded-full bg-teal-700 transition-all duration-200"
+              style={{
+                width: `${Math.min(
+                  100,
+                  Math.max(
+                    4,
+                    Math.round(
+                      ((batchProgress.current - 1 +
+                        (typeof batchProgress.ocrPercent === 'number'
+                          ? batchProgress.ocrPercent / 100
+                          : 0.5)) /
+                        batchProgress.total) *
+                        100,
+                    ),
+                  ),
+                )}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Sign-Off Confirmation */}
+      {signOffNotice && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-900">
+          <span className="inline-flex items-center gap-2 font-medium">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+            {signOffNotice}
+          </span>
+          <button
+            type="button"
+            onClick={() => setSignOffNotice(null)}
+            className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
+            aria-label="Dismiss notice"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Bulk Paste Panel */}
+      {showBulkPaste && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">Bulk Paste Clinical Notes</h2>
+              <p className="text-[11px] text-slate-500">
+                Separate each chart with a line containing <span className="font-mono font-semibold text-slate-700">---</span>. All pasted notes use jurisdiction{' '}
+                <span className="font-mono font-semibold text-teal-800">{uploadJurisdiction}</span>.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowBulkPaste(false)}
+              className="text-xs text-slate-500 hover:text-slate-900 cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block text-[11px] font-medium text-slate-600">
+              Case Ref Prefix
+              <input
+                type="text"
+                value={bulkPrefix}
+                onChange={(e) => setBulkPrefix(e.target.value)}
+                placeholder="BULK"
+                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
+              />
+            </label>
+            <label className="block text-[11px] font-medium text-slate-600">
+              Service Date
+              <input
+                type="date"
+                value={defaultServiceDate}
+                onChange={(e) => setDefaultServiceDate(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
+              />
+            </label>
+          </div>
+          <textarea
+            value={bulkText}
+            onChange={(e) => setBulkText(e.target.value)}
+            rows={7}
+            placeholder={'Chart 1 clinical note text...\n---\nChart 2 clinical note text...\n---\nChart 3 clinical note text...'}
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs text-slate-900 focus:border-teal-700 focus:outline-none"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+              {parsedBulkChunks.length} chart{parsedBulkChunks.length === 1 ? '' : 's'} detected
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setBulkText('')}
+                disabled={!bulkText}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+              >
+                Clear Text
+              </button>
+              <button
+                type="button"
+                onClick={handleAddBulkPaste}
+                disabled={parsedBulkChunks.length === 0}
+                className="hc-btn-primary rounded-lg px-4 py-1.5 text-xs font-medium disabled:opacity-50 cursor-pointer"
+              >
+                Queue {parsedBulkChunks.length || ''} Chart{parsedBulkChunks.length === 1 ? '' : 's'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Summary Strip */}
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
@@ -354,6 +672,15 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
             <>
               <button
                 type="button"
+                onClick={handleBulkSignOff}
+                disabled={unsignedDoneCount === 0 || running}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {unsignedDoneCount > 0 ? `Sign Off All (${unsignedDoneCount})` : 'All Signed Off'}
+              </button>
+              <button
+                type="button"
                 onClick={exportAllCsv}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
               >
@@ -376,6 +703,7 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
               onClick={() => {
                 setItems([]);
                 setExpandedId(null);
+                setSignOffNotice(null);
               }}
               disabled={running}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-red-700 disabled:opacity-50 whitespace-nowrap cursor-pointer"
@@ -393,15 +721,24 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
           <div className="px-6 py-14 text-center space-y-3">
             <p className="text-sm font-medium text-slate-900">No charts in queue</p>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Upload multiple text-selectable PDF or TXT clinical notes above, or load the 3 synthetic sample charts to run a full batch audit.
+              Upload multiple PDF, TXT, or chart photo (OCR) files above, use <span className="font-medium text-slate-700">Bulk Paste</span> for multi-chart text separated by <span className="font-mono">---</span>, or load the 3 synthetic sample charts.
             </p>
-            <button
-              type="button"
-              onClick={loadSampleBatch}
-              className="hc-btn-primary rounded-lg px-4 py-2 text-xs font-medium cursor-pointer"
-            >
-              Load 3 Sample Charts
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={loadSampleBatch}
+                className="hc-btn-primary rounded-lg px-4 py-2 text-xs font-medium cursor-pointer"
+              >
+                Load 3 Sample Charts
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowBulkPaste(true)}
+                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Bulk Paste Notes
+              </button>
+            </div>
           </div>
         ) : filtered.length === 0 ? (
           <div className="px-6 py-10 text-center text-xs text-slate-500">
@@ -452,8 +789,18 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
                     <Fragment key={item.id}>
                       <tr className="hover:bg-slate-50/70">
                         <td className="px-4 py-3">
-                          <p className="font-mono font-semibold text-slate-900">{item.patientRef}</p>
-                          <p className="text-[11px] text-slate-500 truncate max-w-[200px]">
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-mono font-semibold text-slate-900">{item.patientRef}</p>
+                            {item.signedOff && (
+                              <span
+                                title="Saved to Shift History"
+                                className="inline-flex items-center text-emerald-700"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-500 truncate max-w-[220px]">
                             {item.fileName} · {item.jurisdiction}
                           </p>
                         </td>
@@ -474,20 +821,34 @@ export function MultiChartQueueView({ onLogAudit }: MultiChartQueueViewProps) {
                           {res?.emEstimate?.code ?? '—'}
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap">
-                          {res ? (
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {res ? (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedId(expanded ? null : item.id)}
+                                className="inline-flex items-center gap-1 text-teal-800 hover:underline font-medium cursor-pointer"
+                              >
+                                {expanded ? 'Hide' : 'Inspect'}
+                                {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                              </button>
+                            ) : item.error ? (
+                              <span className="text-red-700 text-[11px] max-w-[180px] truncate" title={item.error}>
+                                {item.error}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
                             <button
                               type="button"
-                              onClick={() => setExpandedId(expanded ? null : item.id)}
-                              className="inline-flex items-center gap-1 text-teal-800 hover:underline font-medium cursor-pointer"
+                              disabled={running}
+                              onClick={() => handleRemoveItem(item.id)}
+                              className="text-slate-400 hover:text-red-700 disabled:opacity-40 cursor-pointer"
+                              aria-label={`Remove ${item.patientRef}`}
+                              title="Remove chart from queue"
                             >
-                              {expanded ? 'Hide' : 'Inspect'}
-                              {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                              <Trash2 className="h-3.5 w-3.5" />
                             </button>
-                          ) : item.error ? (
-                            <span className="text-red-700 text-[11px]">{item.error}</span>
-                          ) : (
-                            <span className="text-slate-400">—</span>
-                          )}
+                          </div>
                         </td>
                       </tr>
                       {expanded && res && (

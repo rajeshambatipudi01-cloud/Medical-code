@@ -1,5 +1,5 @@
 import { authFetch } from '../lib/authFetch';
-import { useMemo, useState, useRef } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import type { ChangeEvent, ReactNode } from 'react';
 import {
   FileUp,
@@ -18,6 +18,8 @@ import {
   BookmarkPlus,
   ClipboardCheck,
   History,
+  Plus,
+  Search,
 } from 'lucide-react';
 import { SYNTHETIC_CASES } from '../data/syntheticCases';
 import { loadPlaybookRules, matchNoteAgainstPlaybook, saveRuleToPlaybook } from '../lib/playbook';
@@ -31,7 +33,7 @@ import {
   buildShiftCsv,
 } from '../lib/reviewHistory';
 import type { SavedReviewRecord } from '../lib/reviewHistory';
-import type { Jurisdiction, PipelineCodeRow, PipelineResponse } from '../types';
+import type { IcdSearchResult, Jurisdiction, PipelineCodeRow, PipelineResponse } from '../types';
 
 interface AutoCoderViewProps {
   onLogAudit: (action: string, detail: string, jurisdiction: Jurisdiction) => void;
@@ -123,6 +125,58 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
   const [playbookRules, setPlaybookRules] = useState<PersonalRule[]>(() => loadPlaybookRules());
   const [savedReviews, setSavedReviews] = useState<SavedReviewRecord[]>(() => loadSavedReviews());
   const [signedToast, setSignedToast] = useState(false);
+  const [addQuery, setAddQuery] = useState('');
+  const [addHits, setAddHits] = useState<IcdSearchResult[]>([]);
+  const [addSearching, setAddSearching] = useState(false);
+
+  useEffect(() => {
+    const q = addQuery.trim();
+    if (!q || !result || result.jurisdiction !== 'US') {
+      setAddHits([]);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      setAddSearching(true);
+      try {
+        const params = new URLSearchParams({ q, limit: '6', billableOnly: 'true' });
+        const res = await authFetch(`/api/codes/search?${params.toString()}`);
+        if (!res.ok) return;
+        const data = (await res.json()) as { results?: IcdSearchResult[] };
+        setAddHits(Array.isArray(data.results) ? data.results : []);
+      } catch {
+        setAddHits([]);
+      } finally {
+        setAddSearching(false);
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [addQuery, result]);
+
+  const addOfficialCode = (hit: IcdSearchResult) => {
+    if (!result || result.jurisdiction !== 'US') return;
+    if (result.codes.some((c) => c.code.toUpperCase() === hit.code.toUpperCase())) return;
+    const nextRow: PipelineCodeRow = {
+      sequence: result.codes.length + 1,
+      oasisSlot: result.codes.length === 0 ? 'M1021' : `M1023-${result.codes.length}`,
+      code: hit.code,
+      title: hit.longDesc,
+      billable: hit.billable,
+      parentCode: hit.parentCode,
+      matchMethod: 'coder_selected',
+      score: 100,
+      evidenceText: `Added by coder: ${hit.code}`,
+      sourceLocation: 'Manual coder entry',
+      sourceSnippet: hit.longDesc,
+      origin: 'coder_selected',
+      specificityFlag: /\bunspecified\b/i.test(hit.longDesc),
+      hasExcludes1: false,
+      hasCodeFirst: false,
+      hasUseAdditional: false,
+    };
+    setAddQuery('');
+    setAddHits([]);
+    void recheckCodes([...result.codes, nextRow], `Added ${hit.code} (${hit.shortDesc})`);
+  };
 
   // Interactive PDGM reference profile inputs
   const [admissionSource, setAdmissionSource] = useState<'community' | 'institutional'>('community');
@@ -859,6 +913,63 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                       </tbody>
                     </table>
                   </div>
+                </div>
+              )}
+
+              {result.jurisdiction === 'US' && (
+                <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                    <span className="text-xs font-semibold text-slate-900">
+                      Add Official FY2027 Code to Sequence
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      Re-runs M1021, Excludes1, PDGM &amp; OASIS live
+                    </span>
+                  </div>
+                  <label className="relative block">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={addQuery}
+                      onChange={(e) => setAddQuery(e.target.value)}
+                      placeholder="Search billable FY2027 code or diagnosis (e.g. Z79.4, atrial fibrillation, hypoxia)…"
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50/60 py-2 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+                    />
+                  </label>
+                  {addSearching && (
+                    <p className="text-[11px] text-slate-500">Searching FY2027 index…</p>
+                  )}
+                  {!addSearching && addHits.length > 0 && (
+                    <div className="divide-y divide-slate-100 rounded-lg border border-slate-100">
+                      {addHits.map((hit) => {
+                        const already = result.codes.some(
+                          (c) => c.code.toUpperCase() === hit.code.toUpperCase(),
+                        );
+                        return (
+                          <div
+                            key={hit.rawCode}
+                            className="flex items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-slate-50"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-mono font-semibold tabular-nums text-teal-800 mr-2">
+                                {hit.code}
+                              </span>
+                              <span className="text-slate-700">{hit.longDesc}</span>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={already || rechecking}
+                              onClick={() => addOfficialCode(hit)}
+                              className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-medium text-teal-800 hover:bg-teal-100 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <Plus className="h-3 w-3" />
+                              {already ? 'Added' : 'Add'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 

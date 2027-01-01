@@ -1,13 +1,19 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 
-const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const SESSION_COOKIE_NAME = 'hc_session';
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCKOUT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const API_WINDOW_MS = 60 * 1000; // 1 minute
 const API_MAX_REQUESTS = 180;
 const MIN_PASSWORD_LENGTH = 12;
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const CREDENTIAL_FILE = path.resolve(DATA_DIR, '.admin-credential.json');
+const SESSIONS_FILE = path.resolve(DATA_DIR, '.admin-sessions.json');
 
 interface StoredCredential {
   username: string;
@@ -34,8 +40,111 @@ interface RateBucket {
   windowStartMs: number;
 }
 
-let claimedCredential: StoredCredential | null = null;
-const sessions = new Map<string, ActiveSession>();
+function isValidHex(value: unknown, expectedLength: number): value is string {
+  return typeof value === 'string' && value.length === expectedLength && /^[0-9a-f]+$/i.test(value);
+}
+
+function loadClaimedCredential(): StoredCredential | null {
+  try {
+    if (!CREDENTIAL_FILE.startsWith(DATA_DIR + path.sep)) return null;
+    if (!fs.existsSync(CREDENTIAL_FILE)) return null;
+    const raw = fs.readFileSync(CREDENTIAL_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<StoredCredential>;
+    if (
+      typeof parsed.username !== 'string' ||
+      !parsed.username.trim() ||
+      !isValidHex(parsed.saltHex, 32) ||
+      !isValidHex(parsed.hashHex, 128) ||
+      typeof parsed.claimedAt !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      username: parsed.username.trim().slice(0, 48),
+      saltHex: parsed.saltHex,
+      hashHex: parsed.hashHex,
+      claimedAt: parsed.claimedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveClaimedCredential(cred: StoredCredential): boolean {
+  try {
+    if (!CREDENTIAL_FILE.startsWith(DATA_DIR + path.sep)) return false;
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmpFile = path.resolve(DATA_DIR, `.admin-credential.json.${process.pid}.tmp`);
+    if (!tmpFile.startsWith(DATA_DIR + path.sep)) return false;
+    fs.writeFileSync(tmpFile, JSON.stringify(cred, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpFile, CREDENTIAL_FILE);
+    try {
+      fs.chmodSync(CREDENTIAL_FILE, 0o600);
+    } catch {
+      // ignore chmod errors on filesystems that do not support POSIX modes
+    }
+    return true;
+  } catch (err) {
+    console.warn('Warning: could not persist admin credential hash to disk:', err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
+function loadSessions(): Map<string, ActiveSession> {
+  const loaded = new Map<string, ActiveSession>();
+  try {
+    if (!SESSIONS_FILE.startsWith(DATA_DIR + path.sep)) return loaded;
+    if (!fs.existsSync(SESSIONS_FILE)) return loaded;
+    const raw = fs.readFileSync(SESSIONS_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return loaded;
+    const now = Date.now();
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Partial<ActiveSession>;
+      if (
+        isValidHex(rec.tokenDigest, 64) &&
+        typeof rec.username === 'string' &&
+        rec.username.trim() &&
+        typeof rec.createdAtMs === 'number' &&
+        typeof rec.expiresAtMs === 'number' &&
+        rec.expiresAtMs > now
+      ) {
+        loaded.set(rec.tokenDigest, {
+          tokenDigest: rec.tokenDigest,
+          username: rec.username.trim().slice(0, 48),
+          createdAtMs: rec.createdAtMs,
+          expiresAtMs: rec.expiresAtMs,
+        });
+      }
+    }
+  } catch {
+    return new Map<string, ActiveSession>();
+  }
+  return loaded;
+}
+
+function saveSessions(): void {
+  try {
+    if (!SESSIONS_FILE.startsWith(DATA_DIR + path.sep)) return;
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmpFile = path.resolve(DATA_DIR, `.admin-sessions.json.${process.pid}.tmp`);
+    if (!tmpFile.startsWith(DATA_DIR + path.sep)) return;
+    const list = Array.from(sessions.values());
+    fs.writeFileSync(tmpFile, JSON.stringify(list), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpFile, SESSIONS_FILE);
+    try {
+      fs.chmodSync(SESSIONS_FILE, 0o600);
+    } catch {
+      // ignore chmod errors on filesystems without POSIX modes
+    }
+  } catch (err) {
+    console.warn('Warning: could not persist session digests to disk:', err instanceof Error ? err.message : err);
+  }
+}
+
+let claimedCredential: StoredCredential | null = loadClaimedCredential();
+const sessions = loadSessions();
 const loginAttempts = new Map<string, LoginAttemptRecord>();
 const apiBuckets = new Map<string, RateBucket>();
 
@@ -81,9 +190,30 @@ function getClientIp(req: Request): string {
 
 function pruneExpiredSessions(): void {
   const now = Date.now();
+  let removed = false;
   for (const [digest, sess] of sessions) {
-    if (sess.expiresAtMs <= now) sessions.delete(digest);
+    if (sess.expiresAtMs <= now) {
+      sessions.delete(digest);
+      removed = true;
+    }
   }
+  if (removed) saveSessions();
+}
+
+function extractCookieToken(req: Request): string | null {
+  const cookieHeader = req.headers.cookie;
+  if (typeof cookieHeader !== 'string' || !cookieHeader) return null;
+  for (const pair of cookieHeader.split(';')) {
+    const idx = pair.indexOf('=');
+    if (idx === -1) continue;
+    const name = pair.slice(0, idx).trim();
+    if (name !== SESSION_COOKIE_NAME) continue;
+    const value = pair.slice(idx + 1).trim();
+    if (value.length >= 32 && value.length <= 256 && /^[A-Za-z0-9_-]+$/.test(value)) {
+      return value;
+    }
+  }
+  return null;
 }
 
 function extractBearerToken(req: Request): string | null {
@@ -93,14 +223,61 @@ function extractBearerToken(req: Request): string | null {
   return token.length >= 32 && token.length <= 256 ? token : null;
 }
 
-function getActiveSession(req: Request): ActiveSession | null {
+function getSessionToken(req: Request): { token: string; source: 'bearer' | 'cookie' } | null {
+  const bearer = extractBearerToken(req);
+  if (bearer) return { token: bearer, source: 'bearer' };
+  const cookie = extractCookieToken(req);
+  if (cookie) return { token: cookie, source: 'cookie' };
+  return null;
+}
+
+function getActiveSessionInfo(req: Request): { session: ActiveSession; source: 'bearer' | 'cookie' } | null {
   pruneExpiredSessions();
-  const token = extractBearerToken(req);
-  if (!token) return null;
-  const digest = digestToken(token);
+  const extracted = getSessionToken(req);
+  if (!extracted) return null;
+  const digest = digestToken(extracted.token);
   const sess = sessions.get(digest);
   if (!sess || sess.expiresAtMs <= Date.now()) return null;
-  return sess;
+  return { session: sess, source: extracted.source };
+}
+
+function getActiveSession(req: Request): ActiveSession | null {
+  return getActiveSessionInfo(req)?.session ?? null;
+}
+
+function isTrustedCookieMutation(req: Request): boolean {
+  const method = req.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
+  const origin = req.headers.origin;
+  const forwardedHost = typeof req.headers['x-forwarded-host'] === 'string'
+    ? req.headers['x-forwarded-host'].split(',')[0].trim()
+    : '';
+  const expectedHost = forwardedHost || (typeof req.headers.host === 'string' ? req.headers.host.trim() : '');
+  if (typeof origin === 'string' && origin.trim() !== '') {
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      return Boolean(expectedHost) && originHost === expectedHost.toLowerCase();
+    } catch {
+      return false;
+    }
+  }
+  const customHeader = req.headers['x-requested-with'];
+  return typeof customHeader === 'string' && customHeader.trim().length > 0;
+}
+
+function setSessionCookie(res: Response, token: string): void {
+  const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=${token}; HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=${maxAgeSec}`,
+  );
+}
+
+function clearSessionCookie(res: Response): void {
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=; HttpOnly; Secure; SameSite=None; Partitioned; Path=/; Max-Age=0`,
+  );
 }
 
 function createSession(username: string): { token: string; expiresAt: string } {
@@ -115,6 +292,7 @@ function createSession(username: string): { token: string; expiresAt: string } {
     createdAtMs: now,
     expiresAtMs,
   });
+  saveSessions();
   return {
     token,
     expiresAt: new Date(expiresAtMs).toISOString(),
@@ -192,14 +370,18 @@ export function apiRateLimit(req: Request, res: Response, next: NextFunction): v
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
-  const session = getActiveSession(req);
-  if (!session) {
+  const info = getActiveSessionInfo(req);
+  if (!info) {
     res.status(401).json({
       error: isSetupRequired()
         ? 'Initial admin setup required before accessing the workbench.'
         : 'Authentication required. Please sign in.',
       setupRequired: isSetupRequired(),
     });
+    return;
+  }
+  if (info.source === 'cookie' && !isTrustedCookieMutation(req)) {
+    res.status(403).json({ error: 'Cross-site request blocked.' });
     return;
   }
   next();
@@ -268,20 +450,24 @@ export function createAuthRouter(): express.Router {
     }
 
     const { saltHex, hashHex } = hashPassword(password);
-    claimedCredential = {
+    const nextCred: StoredCredential = {
       username,
       saltHex,
       hashHex,
       claimedAt: new Date().toISOString(),
     };
+    claimedCredential = nextCred;
+    const persisted = saveClaimedCredential(nextCred);
 
     const { token, expiresAt } = createSession(username);
+    setSessionCookie(res, token);
     res.status(201).json({
       authenticated: true,
       username,
       token,
       expiresAt,
       envConfigured: false,
+      persisted,
     });
   });
 
@@ -341,6 +527,7 @@ export function createAuthRouter(): express.Router {
 
     loginAttempts.delete(ip);
     const { token, expiresAt } = createSession(resolvedUser);
+    setSessionCookie(res, token);
     res.json({
       authenticated: true,
       username: resolvedUser,
@@ -351,11 +538,16 @@ export function createAuthRouter(): express.Router {
   });
 
   router.post('/change-password', (req: Request, res: Response) => {
-    const session = getActiveSession(req);
-    if (!session) {
+    const info = getActiveSessionInfo(req);
+    if (!info) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
     }
+    if (info.source === 'cookie' && !isTrustedCookieMutation(req)) {
+      res.status(403).json({ error: 'Cross-site request blocked.' });
+      return;
+    }
+    const { session } = info;
     if (getEnvPasscode() !== '') {
       res.status(409).json({
         error: 'Password is managed by ADMIN_PASSCODE in Settings -> Secrets. Update it there.',
@@ -381,16 +573,19 @@ export function createAuthRouter(): express.Router {
     }
 
     const { saltHex, hashHex } = hashPassword(newPassword);
-    claimedCredential = {
+    const nextCred: StoredCredential = {
       ...claimedCredential,
       saltHex,
       hashHex,
       claimedAt: new Date().toISOString(),
     };
+    claimedCredential = nextCred;
+    saveClaimedCredential(nextCred);
 
     // Revoke every existing session and issue a fresh token for the caller
     sessions.clear();
     const { token, expiresAt } = createSession(session.username);
+    setSessionCookie(res, token);
     res.json({
       ok: true,
       token,
@@ -400,10 +595,16 @@ export function createAuthRouter(): express.Router {
   });
 
   router.post('/logout', (req: Request, res: Response) => {
-    const token = extractBearerToken(req);
-    if (token) {
-      sessions.delete(digestToken(token));
+    const extracted = getSessionToken(req);
+    if (extracted?.source === 'cookie' && !isTrustedCookieMutation(req)) {
+      res.status(403).json({ error: 'Cross-site request blocked.' });
+      return;
     }
+    if (extracted) {
+      sessions.delete(digestToken(extracted.token));
+      saveSessions();
+    }
+    clearSessionCookie(res);
     res.json({ ok: true });
   });
 

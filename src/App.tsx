@@ -79,24 +79,30 @@ export default function App() {
 
   useEffect(() => {
     if (IS_STATIC_MODE) return;
+    const refreshAuthState = () => {
+      fetch('/api/auth/me', { credentials: 'same-origin' })
+        .then((res) => res.json())
+        .then((data: { authenticated?: boolean; setupRequired?: boolean; envConfigured?: boolean; username?: string | null; minPasswordLength?: number }) => {
+          setSetupRequired(Boolean(data.setupRequired));
+          setEnvConfigured(Boolean(data.envConfigured));
+          if (typeof data.minPasswordLength === 'number') setMinPasswordLength(data.minPasswordLength);
+          setAuthenticated(Boolean(data.authenticated));
+          setAuthUser(data.username ?? null);
+        })
+        .catch(() => {
+          setAuthenticated(false);
+        })
+        .finally(() => setAuthLoading(false));
+    };
+
     setOnUnauthorized(() => {
       setAuthenticated(false);
       setAuthUser(null);
       setManifest(null);
+      refreshAuthState();
     });
-    fetch('/api/auth/me')
-      .then((res) => res.json())
-      .then((data: { authenticated?: boolean; setupRequired?: boolean; envConfigured?: boolean; username?: string | null; minPasswordLength?: number }) => {
-        setSetupRequired(Boolean(data.setupRequired));
-        setEnvConfigured(Boolean(data.envConfigured));
-        if (typeof data.minPasswordLength === 'number') setMinPasswordLength(data.minPasswordLength);
-        setAuthenticated(Boolean(data.authenticated));
-        setAuthUser(data.username ?? null);
-      })
-      .catch(() => {
-        setAuthenticated(false);
-      })
-      .finally(() => setAuthLoading(false));
+
+    refreshAuthState();
     return () => setOnUnauthorized(null);
   }, []);
 

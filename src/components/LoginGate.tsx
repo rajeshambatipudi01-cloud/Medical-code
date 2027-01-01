@@ -50,7 +50,11 @@ export function LoginGate({
       const endpoint = setupRequired ? '/api/auth/setup' : '/api/auth/login';
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'fetch',
+        },
         body: JSON.stringify({ username: username.trim() || 'admin', password }),
       });
       const data = (await res.json()) as {
@@ -205,10 +209,10 @@ export function LoginGate({
             <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-700" />
             <span>
               {setupRequired
-                ? 'Hashed with scrypt on the server. Set ADMIN_PASSCODE in .env or Settings → Secrets for a permanent password across restarts.'
+                ? 'Saved securely on the server (salted scrypt hash). Stays signed in on this browser until you click Sign Out.'
                 : envConfigured
-                  ? 'Protected by ADMIN_PASSCODE with lockout (5 attempts / 15 min). Sessions stay in memory only, so refreshing asks to sign in again.'
-                  : 'Protected with salted scrypt hashing and lockout (5 attempts / 15 min). Sessions stay in memory only, so refreshing asks to sign in again.'}
+                  ? 'Protected by ADMIN_PASSCODE with lockout (5 attempts / 15 min). Stays signed in on this browser via a secure HttpOnly cookie until you sign out.'
+                  : 'Protected with salted scrypt hashing and lockout (5 attempts / 15 min). Stays signed in on this browser via a secure HttpOnly cookie until you sign out.'}
             </span>
           </div>
         </form>

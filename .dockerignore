@@ -6,3 +6,5 @@ dist
 !.env.example
 .aistudio
 public/assets/aistudio
+data/.admin-credential.json*
+data/.admin-sessions.json*

@@ -16,10 +16,17 @@ export function setOnUnauthorized(handler: (() => void) | null): void {
 
 export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
+  if (!headers.has('X-Requested-With')) {
+    headers.set('X-Requested-With', 'fetch');
+  }
   if (memoryToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${memoryToken}`);
   }
-  const res = await fetch(input, { ...init, headers });
+  const res = await fetch(input, {
+    ...init,
+    credentials: init.credentials ?? 'same-origin',
+    headers,
+  });
   if (res.status === 401 && onUnauthorizedHandler) {
     const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     if (!urlStr.includes('/api/auth/')) {
