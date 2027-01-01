@@ -46,10 +46,16 @@ const MEDICATION_Z_RULES: MedZRule[] = [
     guideline: 'ICD-10-CM Guideline — Report Z79.01 for long-term (current) use of anticoagulants.',
   },
   {
-    pattern: /\b(?:aspirin|clopidogrel|plavix|ticagrelor|brilinta|prasugrel)\b/i,
+    pattern: /\b(?:aspirin|ecotrin|baby asa)\b/i,
+    label: 'Long-term aspirin therapy',
+    code: 'Z79.82',
+    guideline: 'ICD-10-CM Guideline — Report Z79.82 specifically for long-term (current) use of aspirin.',
+  },
+  {
+    pattern: /\b(?:clopidogrel|plavix|ticagrelor|brilinta|prasugrel|effient)\b/i,
     label: 'Antithrombotic / antiplatelet therapy',
     code: 'Z79.02',
-    guideline: 'ICD-10-CM Guideline — Report Z79.02 for long-term (current) use of antithrombotics/antiplatelets.',
+    guideline: 'ICD-10-CM Guideline — Report Z79.02 for long-term (current) use of antithrombotics/antiplatelets (non-aspirin).',
   },
   {
     pattern: /\b(?:prednisone|methylprednisolone|dexamethasone|hydrocortisone)\b/i,
@@ -58,10 +64,46 @@ const MEDICATION_Z_RULES: MedZRule[] = [
     guideline: 'ICD-10-CM Guideline — Report Z79.52 for long-term (current) use of systemic steroids.',
   },
   {
+    pattern: /\b(?:oxycodone|hydrocodone|morphine|fentanyl|hydromorphone|tramadol|methadone)\b/i,
+    label: 'Opiate analgesic therapy',
+    code: 'Z79.891',
+    guideline: 'ICD-10-CM Guideline — Report Z79.891 when long-term (current) use of opiate analgesic is documented.',
+  },
+  {
     pattern: /\b(?:oxygen therapy|nasal cannula|\b\d+\s*l\s*(?:o2|oxygen|nc))\b/i,
     label: 'Supplemental oxygen',
     code: 'Z99.81',
     guideline: 'ICD-10-CM Guideline — Consider Z99.81 when dependence on supplemental oxygen affects care.',
+  },
+  {
+    pattern: /\b(?:pacemaker|dual[- ]chamber pacemaker|permanent pacemaker)\b/i,
+    label: 'Cardiac pacemaker status',
+    code: 'Z95.0',
+    guideline: 'ICD-10-CM Guideline — Report Z95.0 for presence of cardiac pacemaker when relevant to care.',
+  },
+  {
+    pattern: /\b(?:cabg|coronary artery bypass)\b/i,
+    label: 'Coronary bypass graft status',
+    code: 'Z95.1',
+    guideline: 'ICD-10-CM Guideline — Report Z95.1 for presence of aortocoronary bypass graft.',
+  },
+  {
+    pattern: /\b(?:coronary stent|pci stent|drug[- ]eluting stent)\b/i,
+    label: 'Coronary angioplasty/stent status',
+    code: 'Z95.5',
+    guideline: 'ICD-10-CM Guideline — Report Z95.5 for presence of coronary angioplasty implant and graft.',
+  },
+  {
+    pattern: /\b(?:hemodialysis|peritoneal dialysis|dialysis dependent|on dialysis)\b/i,
+    label: 'Renal dialysis dependence',
+    code: 'Z99.2',
+    guideline: 'ICD-10-CM Guideline — Report Z99.2 for dependence on renal dialysis.',
+  },
+  {
+    pattern: /\b(?:wheelchair[- ]bound|wheelchair[- ]dependent|uses wheelchair)\b/i,
+    label: 'Wheelchair dependence',
+    code: 'Z99.3',
+    guideline: 'ICD-10-CM Guideline — Report Z99.3 for dependence on wheelchair affecting mobility/care.',
   },
 ];
 

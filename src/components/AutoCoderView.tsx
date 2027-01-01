@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import type { ChangeEvent } from 'react';
+import type { ChangeEvent, ReactNode } from 'react';
 import {
   FileUp,
   ArrowRight,
@@ -10,12 +10,84 @@ import {
   FileCode2,
   Copy,
   Check,
+  ArrowUp,
+  ArrowDown,
+  Trash2,
 } from 'lucide-react';
 import { SYNTHETIC_CASES } from '../data/syntheticCases';
-import type { Jurisdiction, PipelineResponse } from '../types';
+import type { Jurisdiction, PipelineCodeRow, PipelineResponse } from '../types';
 
 interface AutoCoderViewProps {
   onLogAudit: (action: string, detail: string, jurisdiction: Jurisdiction) => void;
+}
+
+type OutputTab = 'codes' | 'evidence' | 'pdgm' | 'auditor' | 'queries' | 'emr';
+
+interface HighlightSpan {
+  start: number;
+  end: number;
+  kind: 'active' | 'safety' | 'trigger';
+  label: string;
+}
+
+function buildHighlightedNote(text: string, result: PipelineResponse): ReactNode[] {
+  if (!text) return [];
+  const rawSpans: HighlightSpan[] = [];
+  const lower = text.toLowerCase();
+
+  const addMatches = (phrase: string, kind: HighlightSpan['kind'], label: string) => {
+    const clean = phrase.trim();
+    if (!clean || clean.length < 3) return;
+    if (/^I\d{2}\s*\+|^E\d{2}\./i.test(clean)) return;
+    const target = clean.toLowerCase();
+    let idx = lower.indexOf(target);
+    while (idx !== -1) {
+      rawSpans.push({ start: idx, end: idx + clean.length, kind, label });
+      idx = lower.indexOf(target, idx + clean.length);
+    }
+  };
+
+  for (const ex of result.excludedForSafety) {
+    addMatches(ex.text, 'safety', `Excluded: ${ex.flags.join(', ').replace(/_/g, ' ')}`);
+  }
+  for (const row of result.codes) {
+    if (row.origin === 'companion_z_code') {
+      addMatches(row.evidenceText, 'trigger', `${row.code} trigger`);
+    } else if (row.origin === 'extracted') {
+      addMatches(row.evidenceText, 'active', `${row.code} (${row.oasisSlot})`);
+    }
+  }
+
+  rawSpans.sort((a, b) => a.start - b.start || b.end - b.start - (a.end - a.start));
+  const merged: HighlightSpan[] = [];
+  let cursor = 0;
+  for (const s of rawSpans) {
+    if (s.start < cursor) continue;
+    merged.push(s);
+    cursor = s.end;
+  }
+
+  const out: ReactNode[] = [];
+  let pos = 0;
+  merged.forEach((s, idx) => {
+    if (s.start > pos) {
+      out.push(text.slice(pos, s.start));
+    }
+    const cls =
+      s.kind === 'active'
+        ? 'bg-emerald-100/80 text-emerald-950 rounded px-0.5'
+        : s.kind === 'safety'
+          ? 'bg-red-100/80 text-red-950 line-through rounded px-0.5'
+          : 'bg-teal-100/80 text-teal-950 rounded px-0.5';
+    out.push(
+      <mark key={`${idx}-${s.start}`} title={s.label} className={cls}>
+        {text.slice(s.start, s.end)}
+      </mark>,
+    );
+    pos = s.end;
+  });
+  if (pos < text.length) out.push(text.slice(pos));
+  return out;
 }
 
 export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
@@ -25,13 +97,20 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
   const [patientRef, setPatientRef] = useState(SYNTHETIC_CASES[0].patientRef);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<PipelineResponse | null>(null);
-  const [outputTab, setOutputTab] = useState<'codes' | 'auditor' | 'queries' | 'emr'>('codes');
+  const [outputTab, setOutputTab] = useState<OutputTab>('codes');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Interactive PDGM reference profile inputs
+  const [admissionSource, setAdmissionSource] = useState<'community' | 'institutional'>('community');
+  const [episodeTiming, setEpisodeTiming] = useState<'early' | 'late'>('early');
+  const [functionalLevel, setFunctionalLevel] = useState<'low' | 'medium' | 'high'>('medium');
+
   const fileRef = useRef<HTMLInputElement | null>(null);
 
-  const copyQueryText = async (id: string, text: string) => {
+  const copyText = async (id: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(id);
@@ -62,7 +141,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
       setOutputTab('codes');
       onLogAudit(
         `pipeline.${json.auditorStatus.toLowerCase()}`,
-        `${json.sourceType.toUpperCase()} (${json.pageCount}p) → ${json.codes.length} FY2027 codes · E/M ${json.emEstimate?.code ?? 'n/a'}`,
+        `${json.sourceType.toUpperCase()} (${json.pageCount}p) → ${json.codes.length} FY2027 codes · PDGM ${json.pdgmAnalysis?.clinicalGroupShort ?? 'n/a'}`,
         json.jurisdiction,
       );
     } catch (err) {
@@ -70,6 +149,76 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
     } finally {
       setBusy(false);
     }
+  };
+
+  const recheckCodes = async (nextCodes: PipelineCodeRow[], logLabel: string) => {
+    if (!result || result.jurisdiction !== 'US') return;
+    setRechecking(true);
+    setError('');
+    try {
+      const res = await fetch('/api/pipeline/recheck', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          codes: nextCodes.map((c) => ({
+            code: c.code,
+            evidenceText: c.evidenceText,
+            sourceLocation: c.sourceLocation,
+            sourceSnippet: c.sourceSnippet,
+            origin: c.origin,
+          })),
+          note_text: noteText,
+          service_date: serviceDate,
+          patient_ref: patientRef,
+          excluded_for_safety: result.excludedForSafety,
+          unmatched_conditions: result.unmatchedConditions,
+          applied_guidelines: result.appliedGuidelines,
+        }),
+      });
+      const json = (await res.json()) as PipelineResponse & { error?: string };
+      if (!res.ok) throw new Error(json.error ?? 'Failed to re-audit edited code sequence.');
+      setResult(json);
+      onLogAudit('pipeline.rechecked', logLabel, 'US');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Re-audit failed.');
+    } finally {
+      setRechecking(false);
+    }
+  };
+
+  const moveCode = (index: number, delta: number) => {
+    if (!result) return;
+    const nextIdx = index + delta;
+    if (nextIdx < 0 || nextIdx >= result.codes.length) return;
+    const copy = [...result.codes];
+    const [moved] = copy.splice(index, 1);
+    copy.splice(nextIdx, 0, moved);
+    void recheckCodes(copy, `Moved ${moved.code} to position ${nextIdx + 1}`);
+  };
+
+  const promotePrimary = (index: number) => {
+    if (!result || index === 0) return;
+    const copy = [...result.codes];
+    const [picked] = copy.splice(index, 1);
+    copy.unshift(picked);
+    void recheckCodes(copy, `Set ${picked.code} as M1021 Primary`);
+  };
+
+  const removeCode = (index: number) => {
+    if (!result) return;
+    const removed = result.codes[index];
+    const copy = result.codes.filter((_, idx) => idx !== index);
+    void recheckCodes(copy, `Removed ${removed.code} from sequence`);
+  };
+
+  const applyQueryReplacement = (oldCode: string, newCode: string) => {
+    if (!result) return;
+    const copy = result.codes.map((row) =>
+      row.code === oldCode
+        ? { ...row, code: newCode, origin: 'coder_selected' as const }
+        : row,
+    );
+    void recheckCodes(copy, `Replaced ${oldCode} → ${newCode} from clinician query`);
   };
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -107,7 +256,17 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
 
   const downloadCsv = () => {
     if (!result) return;
-    const header = ['Sequence', 'OASIS_Slot', 'ICD10CM_FY2027', 'Billable', 'Description', 'Origin', 'Source_Location', 'Evidence'];
+    const header = [
+      'Sequence',
+      'OASIS_Slot',
+      'ICD10CM_FY2027',
+      'Billable',
+      'Description',
+      'Origin',
+      'PDGM_Group',
+      'Source_Location',
+      'Evidence',
+    ];
     const rows = result.codes.map((r) => [
       r.sequence,
       `"${r.oasisSlot}"`,
@@ -115,6 +274,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
       r.billable ? 'Yes' : 'No',
       `"${r.title.replace(/"/g, '""')}"`,
       r.origin,
+      `"${result.pdgmAnalysis?.clinicalGroup ?? ''}"`,
       `"${r.sourceLocation.replace(/"/g, '""')}"`,
       `"${r.evidenceText.replace(/"/g, '""')}"`,
     ]);
@@ -128,6 +288,35 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
     URL.revokeObjectURL(url);
   };
 
+  const buildOasisSummaryText = () => {
+    if (!result) return '';
+    const lines = [
+      `Case: ${patientRef} | Service Date: ${serviceDate} | Auditor: ${result.auditorStatus}`,
+      `PDGM Clinical Group (Ref): ${result.pdgmAnalysis?.clinicalGroup ?? 'N/A'} | Comorbidity: ${result.pdgmAnalysis?.comorbidityAdjustment ?? 'None'}`,
+      `E/M Estimate: ${result.emEstimate ? `${result.emEstimate.code} (${result.emEstimate.mdm_level} MDM)` : 'N/A'}`,
+      '',
+      'ICD-10-CM FY2027 Sequence:',
+      ...result.codes.map((c) => `  ${c.oasisSlot}: ${c.code} — ${c.title}`),
+    ];
+    if ((result.clinicianQueries?.length ?? 0) > 0) {
+      lines.push('', `Open Clinician Queries (${result.clinicianQueries!.length}):`);
+      result.clinicianQueries!.forEach((q, idx) => lines.push(`  ${idx + 1}. [${q.code}] ${q.prompt}`));
+    }
+    return lines.join('\n');
+  };
+
+  const hippsPreview = (() => {
+    const pos1 = admissionSource === 'community' ? (episodeTiming === 'early' ? '1' : '2') : episodeTiming === 'early' ? '3' : '4';
+    const funcDigit = functionalLevel === 'low' ? 'A' : functionalLevel === 'medium' ? 'B' : 'C';
+    const comorbDigit =
+      result?.pdgmAnalysis?.comorbidityAdjustment === 'High'
+        ? '3'
+        : result?.pdgmAnalysis?.comorbidityAdjustment === 'Low'
+          ? '2'
+          : '1';
+    return `${pos1} · ${result?.pdgmAnalysis?.clinicalGroupShort ?? 'Group'} · ${funcDigit} · ${comorbDigit}`;
+  })();
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -136,7 +325,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
             Auto-Code &amp; Client Auditor
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Upload a PDF or paste a clinical note to generate sequenced FY2027 ICD-10-CM codes, run the 9-point client auditor check, and export EMR/EHR calculator bundles.
+            Upload a PDF or paste a clinical note to generate sequenced FY2027 codes, inspect inline evidence, review Home Health PDGM grouping, resolve queries live, and export FHIR R4 bundles.
           </p>
         </div>
 
@@ -236,7 +425,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
         <textarea
           value={noteText}
           onChange={(e) => setNoteText(e.target.value)}
-          rows={8}
+          rows={7}
           placeholder="Paste a clinical progress note, discharge summary, or referral here — or click Upload PDF / TXT above…"
           className="w-full rounded-lg border border-slate-200 bg-slate-50/50 p-3.5 font-mono text-xs leading-relaxed text-slate-800 focus:border-teal-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-700/15"
         />
@@ -289,13 +478,27 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                           ? 'BLOCKED (JURISDICTION ISOLATION)'
                           : 'FAIL — REQUIRES CORRECTION'}
                   </span>
+                  {rechecking && (
+                    <span className="ml-2 text-xs font-normal text-slate-600">· Re-checking…</span>
+                  )}
                 </p>
-                <p className="mt-0.5 text-xs text-slate-700">{result.auditorSummary}</p>
+                <p className="mt-0.5 text-xs text-slate-700">
+                  {result.auditorSummary}
+                  {result.pdgmAnalysis ? ` · PDGM: ${result.pdgmAnalysis.clinicalGroupShort} (${result.pdgmAnalysis.comorbidityAdjustment} comorbidity)` : ''}
+                </p>
               </div>
             </div>
 
             {result.codes.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void copyText('oasis-summary', buildOasisSummaryText())}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                >
+                  {copiedId === 'oasis-summary' ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedId === 'oasis-summary' ? 'Copied' : 'Copy Summary'}
+                </button>
                 <button
                   type="button"
                   onClick={downloadCsv}
@@ -323,16 +526,18 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
             {(
               [
                 ['codes', `Diagnoses (${result.codes.length})`],
-                ['auditor', `Auditor Checklist (${result.auditorChecks.length})`],
-                ['queries', `Clinician Queries (${result.clinicianQueries?.length ?? 0})`],
-                ['emr', 'EMR / EHR Calculators'],
+                ['evidence', 'Evidence Map'],
+                ['pdgm', 'PDGM & OASIS'],
+                ['auditor', `Auditor (${result.auditorChecks.length})`],
+                ['queries', `Queries (${result.clinicianQueries?.length ?? 0})`],
+                ['emr', 'E/M & FHIR'],
               ] as const
             ).map(([id, label]) => (
               <button
                 key={id}
                 type="button"
                 onClick={() => setOutputTab(id)}
-                className={`rounded-md px-3.5 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                   outputTab === id
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-600 hover:text-slate-900'
@@ -343,7 +548,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
             ))}
           </div>
 
-          {/* Tab 1: Sequenced Diagnoses */}
+          {/* Tab 1: Sequenced Diagnoses (Interactive M1021 / M1023 Editing) */}
           {outputTab === 'codes' && (
             <div className="space-y-4">
               {result.codes.length > 0 && (
@@ -356,24 +561,31 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                           <th className="px-4 py-2.5 whitespace-nowrap">FY2027 Code</th>
                           <th className="px-4 py-2.5">Official Description &amp; Evidence Citation</th>
                           <th className="px-4 py-2.5 whitespace-nowrap">Origin</th>
-                          <th className="px-4 py-2.5 whitespace-nowrap text-right">Validity</th>
+                          <th className="px-4 py-2.5 whitespace-nowrap text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {result.codes.map((row) => (
+                        {result.codes.map((row, idx) => (
                           <tr key={`${row.sequence}-${row.code}`} className="align-top">
                             <td className="px-4 py-3 font-mono text-xs tabular-nums text-slate-600 whitespace-nowrap">
                               {row.oasisSlot}
                             </td>
                             <td className="px-4 py-3 font-mono text-sm font-semibold tabular-nums text-teal-800 whitespace-nowrap">
                               {row.code}
+                              <span
+                                className={`block text-[11px] font-sans font-normal ${
+                                  row.billable ? 'text-emerald-700' : 'text-red-700'
+                                }`}
+                              >
+                                {row.billable ? 'Billable' : 'Header'}
+                              </span>
                             </td>
                             <td className="px-4 py-3 text-xs text-slate-900 space-y-1">
                               <p className="font-medium leading-relaxed">
                                 {row.title}
-                                {row.specificityFlag && (
+                                {row.specificityFlag && row.code !== 'I12.9' && row.code !== 'I13.0' && (
                                   <span className="ml-2 font-normal text-amber-700">
-                                    · Consider higher specificity
+                                    · Specificity review
                                   </span>
                                 )}
                               </p>
@@ -385,17 +597,55 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                               {row.origin === 'combination_rule'
                                 ? 'Combination rule'
                                 : row.origin === 'companion_z_code'
-                                  ? 'Medication Z-code'
-                                  : 'Chart extraction'}
+                                  ? 'Status / Med Z-code'
+                                  : row.origin === 'coder_selected'
+                                    ? 'Coder edited'
+                                    : 'Chart extraction'}
                             </td>
-                            <td className="px-4 py-3 text-right text-xs whitespace-nowrap">
-                              <span
-                                className={
-                                  row.billable ? 'font-medium text-emerald-700' : 'font-medium text-red-700'
-                                }
-                              >
-                                {row.billable ? 'Billable' : 'Header'}
-                              </span>
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                {idx > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => promotePrimary(idx)}
+                                    disabled={rechecking}
+                                    title="Set as M1021 Primary"
+                                    className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                                  >
+                                    M1021
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => moveCode(idx, -1)}
+                                  disabled={idx === 0 || rechecking}
+                                  title="Move up"
+                                  aria-label={`Move ${row.code} up`}
+                                  className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-50 disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ArrowUp className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => moveCode(idx, 1)}
+                                  disabled={idx === result.codes.length - 1 || rechecking}
+                                  title="Move down"
+                                  aria-label={`Move ${row.code} down`}
+                                  className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-50 disabled:opacity-30 cursor-pointer"
+                                >
+                                  <ArrowDown className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => removeCode(idx)}
+                                  disabled={rechecking}
+                                  title="Remove code"
+                                  aria-label={`Remove ${row.code}`}
+                                  className="rounded border border-slate-200 bg-white p-1 text-slate-500 hover:text-red-700 hover:border-red-200 disabled:opacity-30 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -411,7 +661,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                     Excluded for Safety ({result.excludedForSafety.length})
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Negated or historical phrases detected in the chart and intentionally withheld from auto-coding:
+                    Negated, historical, or uncertain (Section IV.H) phrases detected in the chart and withheld from auto-coding:
                   </p>
                   <ul className="divide-y divide-slate-100 text-xs">
                     {result.excludedForSafety.map((ex, i) => (
@@ -439,9 +689,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                         {u.suggestions.length > 0 && (
                           <p className="text-slate-600">
                             Near matches:{' '}
-                            {u.suggestions
-                              .map((s) => `${s.code} (${s.title})`)
-                              .join(' · ')}
+                            {u.suggestions.map((s) => `${s.code} (${s.title})`).join(' · ')}
                           </p>
                         )}
                       </li>
@@ -452,7 +700,188 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
             </div>
           )}
 
-          {/* Tab 2: Client Auditor Checklist */}
+          {/* Tab 2: Inline Evidence Map */}
+          {outputTab === 'evidence' && (
+            <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">Annotated Chart Evidence Map</h3>
+                  <p className="text-xs text-slate-500">
+                    Hover any highlighted phrase to verify how it mapped to a code, safety exclusion, or Z-code rule.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block h-2.5 w-2.5 rounded bg-emerald-200" />
+                    Active coded dx
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block h-2.5 w-2.5 rounded bg-teal-200" />
+                    Status / Med Z-code
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-block h-2.5 w-2.5 rounded bg-red-200" />
+                    Excluded (Negated / IV.H)
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-4 font-mono text-xs leading-7 text-slate-800 whitespace-pre-wrap">
+                {buildHighlightedNote(noteText, result)}
+              </div>
+            </div>
+          )}
+
+          {/* Tab 3: Home Health PDGM & OASIS-E2 */}
+          {outputTab === 'pdgm' && result.pdgmAnalysis && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-1">
+                  <p className="text-xs text-slate-500">PDGM Clinical Grouping</p>
+                  <p className="text-base font-semibold text-slate-900">
+                    {result.pdgmAnalysis.clinicalGroupShort}
+                  </p>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    {result.pdgmAnalysis.groupRationale}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-1">
+                  <p className="text-xs text-slate-500">Comorbidity Adjustment Tier</p>
+                  <p className="text-base font-semibold text-slate-900">
+                    {result.pdgmAnalysis.comorbidityAdjustment}
+                  </p>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    {result.pdgmAnalysis.comorbidityPairs.length} interaction pair(s) identified across M1021/M1023.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-1">
+                  <p className="text-xs text-slate-500">OASIS-E2 Readiness Signals</p>
+                  <p className="font-mono text-base font-semibold tabular-nums text-slate-900">
+                    {result.pdgmAnalysis.readinessFoundCount} / {result.pdgmAnalysis.readinessTotalCount}
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    {result.pdgmAnalysis.m1021Acceptable
+                      ? `M1021 (${result.pdgmAnalysis.primaryCode}) acceptable primary`
+                      : result.pdgmAnalysis.m1021Issue}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-start">
+                <div className="lg:col-span-6 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Detected Comorbidity Interaction Pairs
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      High-impact secondary diagnosis pairings commonly audited under Home Health PDGM
+                    </p>
+                  </div>
+                  {result.pdgmAnalysis.comorbidityPairs.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-4">
+                      No multi-condition comorbidity interaction pairs detected in the current sequence.
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-slate-100">
+                      {result.pdgmAnalysis.comorbidityPairs.map((pair) => (
+                        <li key={pair.id} className="py-3 space-y-1">
+                          <div className="flex items-center justify-between gap-3">
+                            <p className="text-xs font-semibold text-slate-900">{pair.label}</p>
+                            <span
+                              className={`text-[11px] font-semibold uppercase ${
+                                pair.severity === 'high' ? 'text-teal-800' : 'text-slate-600'
+                              }`}
+                            >
+                              {pair.severity}
+                            </span>
+                          </div>
+                          <p className="font-mono text-[11px] text-slate-700">{pair.codes.join(' + ')}</p>
+                          <p className="text-xs text-slate-600">{pair.rationale}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <div className="border-t border-slate-100 pt-4 space-y-3">
+                    <p className="text-xs font-semibold text-slate-900">
+                      Interactive PDGM Case-Mix Profile (Reference Only)
+                    </p>
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <label className="space-y-1">
+                        <span className="text-slate-500">Admission</span>
+                        <select
+                          value={admissionSource}
+                          onChange={(e) => setAdmissionSource(e.target.value as 'community' | 'institutional')}
+                          className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-900"
+                        >
+                          <option value="community">Community</option>
+                          <option value="institutional">Institutional</option>
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-500">Timing</span>
+                        <select
+                          value={episodeTiming}
+                          onChange={(e) => setEpisodeTiming(e.target.value as 'early' | 'late')}
+                          className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-900"
+                        >
+                          <option value="early">Early (1st 30d)</option>
+                          <option value="late">Late (30d+)</option>
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-slate-500">Functional</span>
+                        <select
+                          value={functionalLevel}
+                          onChange={(e) => setFunctionalLevel(e.target.value as 'low' | 'medium' | 'high')}
+                          className="w-full rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-900"
+                        >
+                          <option value="low">Low</option>
+                          <option value="medium">Medium</option>
+                          <option value="high">High</option>
+                        </select>
+                      </label>
+                    </div>
+                    <p className="font-mono text-xs text-teal-900 bg-slate-50 rounded-lg px-3 py-2">
+                      Structure: {hippsPreview}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-6 rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+                  <div className="px-5 py-4">
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      OASIS-E2 Documentation Readiness
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Medicare Home Health coverage &amp; chart-defensibility cues checked in the note
+                    </p>
+                  </div>
+                  {result.pdgmAnalysis.oasisReadiness.map((item) => (
+                    <div key={item.id} className="px-5 py-3 flex items-start justify-between gap-4">
+                      <div>
+                        <p className="text-xs font-medium text-slate-900">{item.label}</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">{item.detail}</p>
+                      </div>
+                      <span
+                        className={`shrink-0 text-[11px] font-semibold uppercase ${
+                          item.found ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {item.found ? 'Present' : 'Missing'}
+                      </span>
+                    </div>
+                  ))}
+                  <p className="px-5 py-3 text-[11px] text-slate-500 leading-relaxed bg-slate-50/70">
+                    {result.pdgmAnalysis.disclaimer}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Tab 4: Client Auditor Checklist */}
           {outputTab === 'auditor' && (
             <div className="overflow-hidden rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
               {result.auditorChecks.map((check) => (
@@ -490,7 +919,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
             </div>
           )}
 
-          {/* Tab 3: Compliant Non-Leading Clinician Queries */}
+          {/* Tab 5: Compliant Non-Leading Clinician Queries (with one-click resolution) */}
           {outputTab === 'queries' && (
             <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
               {(!result.clinicianQueries || result.clinicianQueries.length === 0) ? (
@@ -502,7 +931,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                 </div>
               ) : (
                 result.clinicianQueries.map((q) => (
-                  <div key={q.id} className="px-5 py-4 space-y-2.5">
+                  <div key={q.id} className="px-5 py-4 space-y-3">
                     <div className="flex items-start justify-between gap-4">
                       <div>
                         <p className="text-xs font-semibold text-slate-900">
@@ -521,7 +950,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                       </div>
                       <button
                         type="button"
-                        onClick={() => void copyQueryText(q.id, q.prompt)}
+                        onClick={() => void copyText(q.id, q.prompt)}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         {copiedId === q.id ? (
@@ -538,15 +967,22 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
                       </button>
                     </div>
                     {q.options.length > 0 && (
-                      <div className="text-[11px] text-slate-500">
-                        Specific FY2027 options:{' '}
-                        {q.options.map((o, idx) => (
-                          <span key={o.code}>
-                            {idx > 0 ? ' · ' : ''}
-                            <span className="font-mono font-semibold text-slate-700">{o.code}</span>{' '}
-                            {o.label}
-                          </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {q.options.map((o) => (
+                          <button
+                            key={o.code}
+                            type="button"
+                            disabled={rechecking}
+                            onClick={() => applyQueryReplacement(q.code, o.code)}
+                            title={o.label}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50/70 px-2.5 py-1.5 text-[11px] font-medium text-teal-900 hover:bg-teal-100/80 disabled:opacity-50 cursor-pointer"
+                          >
+                            Apply <span className="font-mono font-semibold">{o.code}</span>
+                          </button>
                         ))}
+                        <span className="text-[11px] text-slate-500">
+                          Click only after clinician confirms in addendum
+                        </span>
                       </div>
                     )}
                   </div>
@@ -555,7 +991,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
             </div>
           )}
 
-          {/* Tab 4: EMR / EHR Calculators (E/M + OASIS-E2 + FHIR R4) */}
+          {/* Tab 6: E/M & FHIR R4 */}
           {outputTab === 'emr' && (
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 items-start">
               <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 space-y-4">

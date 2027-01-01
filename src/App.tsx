@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ClipboardCheck, BookOpen, ShieldCheck, Calculator, ListChecks, FileCheck2, Target } from 'lucide-react';
+import { ClipboardCheck, BookOpen, ShieldCheck, Calculator, ListChecks, FileCheck2, Target, Layers } from 'lucide-react';
 import { AutoCoderView } from './components/AutoCoderView';
+import { MultiChartQueueView } from './components/MultiChartQueueView';
 import { WorkbenchView } from './components/WorkbenchView';
 import { CodeBrowserView } from './components/CodeBrowserView';
 import { BatchAuditView } from './components/BatchAuditView';
@@ -24,6 +25,7 @@ const DEFAULT_GATES: GateConfig = {
 
 const NAV_ITEMS: Array<{ id: NavView; label: string; icon: typeof ClipboardCheck }> = [
   { id: 'auto', label: 'Auto-Code & Audit', icon: FileCheck2 },
+  { id: 'queue', label: 'Multi-Chart Queue', icon: Layers },
   { id: 'workbench', label: 'Manual Review', icon: ClipboardCheck },
   { id: 'browser', label: 'FY2027 Code Browser', icon: BookOpen },
   { id: 'batch', label: 'Batch Auditor', icon: ListChecks },
@@ -180,6 +182,7 @@ export default function App() {
 
         <main className="flex-1 p-4 md:p-8 max-w-6xl w-full mx-auto">
           {view === 'auto' && <AutoCoderView onLogAudit={logAudit} />}
+          {view === 'queue' && <MultiChartQueueView onLogAudit={logAudit} />}
           {view === 'workbench' && (
             <WorkbenchView
               gates={gates}

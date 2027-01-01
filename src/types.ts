@@ -1,5 +1,5 @@
 export type Jurisdiction = 'US' | 'IN';
-export type NavView = 'auto' | 'workbench' | 'browser' | 'batch' | 'benchmark' | 'gates' | 'em';
+export type NavView = 'auto' | 'queue' | 'workbench' | 'browser' | 'batch' | 'benchmark' | 'gates' | 'em';
 export type ReviewDecision = 'pending' | 'approved' | 'edited' | 'rejected';
 
 export interface ManifestResponse {
@@ -295,10 +295,41 @@ export interface PipelineResponse {
     inferredRisk: string;
     basis: string[];
   } | null;
+  pdgmAnalysis?: PdgmAnalysis | null;
   fhirBundle: Record<string, unknown> | null;
   referenceSha256: string | null;
   tabularXmlSha256: string | null;
   extracted_text: string;
+}
+
+export interface PdgmComorbidityPair {
+  id: string;
+  label: string;
+  severity: 'high' | 'low';
+  codes: string[];
+  rationale: string;
+}
+
+export interface OasisReadinessItem {
+  id: string;
+  label: string;
+  found: boolean;
+  detail: string;
+}
+
+export interface PdgmAnalysis {
+  primaryCode: string | null;
+  clinicalGroup: string;
+  clinicalGroupShort: string;
+  groupRationale: string;
+  m1021Acceptable: boolean;
+  m1021Issue: string | null;
+  comorbidityAdjustment: 'None' | 'Low' | 'High';
+  comorbidityPairs: PdgmComorbidityPair[];
+  oasisReadiness: OasisReadinessItem[];
+  readinessFoundCount: number;
+  readinessTotalCount: number;
+  disclaimer: string;
 }
 
 export interface ClinicianQuery {

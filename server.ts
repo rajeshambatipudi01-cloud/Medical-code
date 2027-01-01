@@ -7,7 +7,7 @@ import { extractEvidenceFromText } from './server/extractor.ts';
 import { calculateOfficeOutpatientEm } from './server/emCalculator.ts';
 import type { EmInput } from './server/emCalculator.ts';
 import { analyzeCombinationAndCompanionHints } from './server/combinationRules.ts';
-import { extractTextFromPdfBase64, runFullCodingPipeline } from './server/pipeline.ts';
+import { extractTextFromPdfBase64, runFullCodingPipeline, recheckEditedCodeSet } from './server/pipeline.ts';
 import { runBenchmarkSuite } from './server/benchmark.ts';
 import type { BenchmarkCaseSpec } from './server/benchmark.ts';
 
@@ -180,6 +180,45 @@ async function start() {
         error: err instanceof Error ? err.message : 'Pipeline execution failed.',
       });
     }
+  });
+
+  app.post('/api/pipeline/recheck', (req, res) => {
+    const body = req.body as {
+      codes?: Array<{
+        code: string;
+        evidenceText?: string;
+        sourceLocation?: string;
+        sourceSnippet?: string;
+        origin?: 'extracted' | 'combination_rule' | 'companion_z_code' | 'coder_selected';
+      }>;
+      note_text?: string;
+      service_date?: string;
+      patient_ref?: string;
+      excluded_for_safety?: Array<{
+        text: string;
+        flags: string[];
+        sourceLocation: string;
+        sourceSnippet: string;
+      }>;
+      unmatched_conditions?: Array<{
+        text: string;
+        sourceLocation: string;
+        suggestions: Array<{ code: string; title: string; score: number }>;
+      }>;
+      applied_guidelines?: string[];
+    };
+    const codes = Array.isArray(body.codes) ? body.codes : [];
+    const noteText = typeof body.note_text === 'string' ? body.note_text : '';
+    const result = recheckEditedCodeSet(icdIndex, {
+      codes,
+      noteText,
+      serviceDate: typeof body.service_date === 'string' ? body.service_date : '2027-01-01',
+      patientRef: typeof body.patient_ref === 'string' && body.patient_ref.trim() ? body.patient_ref.trim() : 'SYN-AUTO',
+      excludedForSafety: Array.isArray(body.excluded_for_safety) ? body.excluded_for_safety : [],
+      unmatchedConditions: Array.isArray(body.unmatched_conditions) ? body.unmatched_conditions : [],
+      appliedGuidelines: Array.isArray(body.applied_guidelines) ? body.applied_guidelines : [],
+    });
+    res.json({ ...result, extracted_text: noteText });
   });
 
   app.post('/api/benchmark/run', (req, res) => {
