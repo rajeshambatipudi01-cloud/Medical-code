@@ -45,8 +45,20 @@ export function resolveSupportedClinicalCodes(
     if (/\bchronic systolic(?: \(congestive\))? heart failure\b/i.test(clean)) {
       add('I50.22', 'chronic systolic heart failure', clean, lineNo);
     }
-    const ckd = clean.match(/\bchronic kidney disease\s+stage\s+3\s*([ab])?\b/i);
-    if (ckd) add(ckd[1]?.toLowerCase() === 'a' ? 'N18.31' : ckd[1]?.toLowerCase() === 'b' ? 'N18.32' : 'N18.30', ckd[0], clean, lineNo);
+    // PDF text extraction can split a clinical phrase across visual lines.
+    // Normalize whitespace across the full note so "stage 3b" is not reduced to stage 3.
+    const normalizedNote = noteText.replace(/\s+/g, ' ');
+    const ckd = normalizedNote.match(/\bchronic kidney disease\s+stage\s+3\s*([ab])?\b/i);
+    if (ckd) {
+      const phrase = ckd[0];
+      const contextStart = Math.max(0, ckd.index - 120);
+      const context = normalizedNote.slice(contextStart, ckd.index + phrase.length);
+      const contextIsUnsafe = /\b(?:no|denies|without|negative for|ruled out|not present|no history of|possible|probable|suspected|questionable|rule out|r\/o|likely|differential|history of|past medical history|previously|prior|resolved|remote history)\b/i.test(context);
+      if (!contextIsUnsafe) {
+        const stageCode = ckd[1]?.toLowerCase() === 'a' ? 'N18.31' : ckd[1]?.toLowerCase() === 'b' ? 'N18.32' : 'N18.30';
+        add(stageCode, phrase, clean, lineNo);
+      }
+    }
 
     const sacralStage = clean.match(/\bpressure ulcer of the sacral region\s*,?\s*stage\s*(1|2|3|4|unstageable|deep tissue pressure damage)\b/i)
       ?? clean.match(/\bpressure ulcer of sacral region\s*,?\s*stage\s*(1|2|3|4|unstageable|deep tissue pressure damage)\b/i);
