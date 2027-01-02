@@ -799,7 +799,9 @@ export function recheckEditedCodeSet(
     });
   });
 
-  const validationIssues = index.validateCodeSet(rows.map((r) => r.code));
+  // Validate the complete submitted selection, not only rows that resolved in the index.
+  // Otherwise unknown codes silently disappear before the auditor can report them.
+  const validationIssues = index.validateCodeSet(options.codes.map((item) => item.code));
   const errors = validationIssues.filter((i) => i.severity === 'error');
   const warnings = validationIssues.filter((i) => i.severity === 'warning');
   const inFy2027 = serviceDate >= '2026-10-01' && serviceDate <= '2027-09-30';
