@@ -21,6 +21,7 @@ import {
   runIndiaIcd11Pipeline,
 } from './server/whoIcd11.ts';
 import { securityHeaders, apiRateLimit, requireAuth, createAuthRouter } from './server/auth.ts';
+import { resolveServerGateConfig } from './server/codingGate.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -476,14 +477,9 @@ async function start() {
     const serviceDate = typeof body.service_date === 'string' ? body.service_date : '2027-01-01';
     const noteText = typeof body.note_text === 'string' ? body.note_text : '';
     const reviews = Array.isArray(body.reviews) ? body.reviews : [];
-    const gates: GateConfig = {
-      codingEnabled: body.gates?.codingEnabled ?? true,
-      validationMode: body.gates?.validationMode === 'strict_exact' ? 'strict_exact' : 'token_assisted',
-      enforceEffectiveDate: body.gates?.enforceEffectiveDate ?? true,
-      includeHeaders: body.gates?.includeHeaders ?? false,
-      indiaProfileValidated: body.gates?.indiaProfileValidated ?? false,
-      allowUnreviewed: body.gates?.allowUnreviewed ?? false,
-    };
+    // Safety-critical gate values are resolved on the server. Request data
+    // may select a matching strategy, but cannot enable coding or relax guards.
+    const gates: GateConfig = resolveServerGateConfig(body.gates);
 
     const blockedReasons: Array<{ gate: string; sourceRef: string; message: string }> = [];
 
