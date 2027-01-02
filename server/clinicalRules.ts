@@ -47,8 +47,9 @@ export function resolveSupportedClinicalCodes(
     }
     // Match CKD stage on its source line; do not let unrelated note history
     // suppress or contaminate the diagnosis context.
-    const ckd = clean.match(/\\bchronic kidney disease\\s+stage\\s+3\\s*([ab])?\\b/i);
-    if (ckd) {
+    const normalizedNote = noteText.replace(/\\s+/g, ' ');
+    const ckd = normalizedNote.match(/\\bchronic kidney disease\\s+stage\\s+3\\s*([ab])?\\b/i);
+    if (ckd && /\\bchronic kidney disease\\b/i.test(clean)) {
       const stageCode = ckd[1]?.toLowerCase() === 'a' ? 'N18.31' : ckd[1]?.toLowerCase() === 'b' ? 'N18.32' : 'N18.30';
       add(stageCode, ckd[0], clean, lineNo);
     }
