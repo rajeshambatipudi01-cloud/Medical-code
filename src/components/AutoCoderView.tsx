@@ -112,6 +112,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
   const [noteText, setNoteText] = useState(SYNTHETIC_CASES[0].noteText);
   const [jurisdiction, setJurisdiction] = useState<Jurisdiction>('US');
   const [serviceDate, setServiceDate] = useState('2027-01-01');
+  const [useAi, setUseAi] = useState(false);
   const [patientRef, setPatientRef] = useState(SYNTHETIC_CASES[0].patientRef);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -212,6 +213,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
           jurisdiction,
           service_date: serviceDate,
           patient_ref: patientRef,
+          use_ai: useAi,
         }),
       });
       const json = (await res.json()) as PipelineResponse & { error?: string };
@@ -576,6 +578,12 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
               <FileUp className="h-3.5 w-3.5" />
               Upload PDF / TXT / Image
             </button>
+            {import.meta.env.VITE_STATIC_MODE !== 'true' && (
+              <label className="flex items-center gap-2 text-xs text-slate-600">
+                <input type="checkbox" checked={useAi} onChange={(event) => setUseAi(event.target.checked)} />
+                Send this note to Gemini (only with approved, synthetic/de-identified data)
+              </label>
+            )}
             <button
               type="button"
               onClick={() => void runPipeline({ note_text: noteText })}
