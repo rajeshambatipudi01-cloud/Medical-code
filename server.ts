@@ -9,7 +9,7 @@ import { runBenchmarkSuite } from './server/benchmark.ts';
 import { analyzeClinicalDocumentWithAi } from './server/clinicalAi.ts';
 import { AuthManager } from './server/auth.ts';
 import { calculateEmEstimate, type MdmLevel } from './server/emCalculator.ts';
-import { fetchWhoAccessToken, getWhoClientConfig, isWhoOauthConfigured } from './server/whoIcd11.ts';
+import { fetchWhoAccessToken, fetchWhoEntityDetails, getWhoClientConfig, isWhoOauthConfigured } from './server/whoIcd11.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -228,6 +228,18 @@ async function startServer() {
     res.json(calculateEmEstimate({ patientType, problems, data, risk, totalMinutes }));
   });
 
+  app.post('/api/validate-codes', auth.requireAuth, (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawCodes = Array.isArray(body.codes)
+      ? body.codes.filter((x): x is string => typeof x === 'string').slice(0, 60)
+      : [];
+    if (rawCodes.length === 0) {
+      res.status(400).json({ error: 'Provide at least one ICD-10-CM code to validate.' });
+      return;
+    }
+    res.json(icdIndex.validateManualCodeSet(rawCodes));
+  });
+
   // --- WHO ICD-11 Embedded Coding Tool Config & OAuth Token Proxy ---
   app.get('/api/who/config', auth.requireAuth, (_req, res) => {
     res.json(getWhoClientConfig());
@@ -242,6 +254,24 @@ async function startServer() {
       res.status(503).json({
         error: err instanceof Error ? err.message : 'Unable to obtain WHO ICD-11 access token.',
       });
+    }
+  });
+
+  app.post('/api/who/entity', auth.requireAuth, async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const uri = typeof body.uri === 'string' ? body.uri : '';
+    const language = typeof body.language === 'string' ? body.language : 'en';
+    if (!uri.trim()) {
+      res.status(400).json({ error: 'WHO ICD-11 entity URI is required.' });
+      return;
+    }
+    try {
+      const details = await fetchWhoEntityDetails(uri, language);
+      res.json(details);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to load WHO ICD-11 entity details.';
+      const status = /disallowed|invalid/i.test(message) ? 400 : 502;
+      res.status(status).json({ error: message });
     }
   });
 

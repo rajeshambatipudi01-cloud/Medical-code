@@ -12,12 +12,15 @@ import {
   AlertTriangle,
   ShieldCheck,
   Search,
+  X,
+  Plus,
 } from 'lucide-react';
 import type {
   AiClinicalAnalysis,
   AppMeta,
   CodedDiagnosis,
   CodingResponse,
+  ManualCodeValidationResult,
   PlaybookEntry,
   SignedReview,
 } from '../types.ts';
@@ -68,6 +71,11 @@ export function AutoCoderView({
   const [expandedCode, setExpandedCode] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [signedBanner, setSignedBanner] = useState<string | null>(null);
+  const [extraCodeInput, setExtraCodeInput] = useState('');
+  const [extraCodes, setExtraCodes] = useState<string[]>([]);
+  const [manualValidation, setManualValidation] = useState<ManualCodeValidationResult | null>(null);
+  const [validatingCodes, setValidatingCodes] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -110,12 +118,68 @@ export function AutoCoderView({
       }
       setResult(data as CodingResponse);
       setAiResult(null);
+      setExtraCodes([]);
+      setManualValidation(null);
+      setValidationError(null);
       setExpandedCode((data as CodingResponse).codes[0]?.code ?? null);
       setActiveTab('diagnoses');
     } catch {
       setError('Network error while connecting to the coding server.');
     } finally {
       setLoadingCode(false);
+    }
+  };
+
+  const runManualValidation = async (overrideExtra?: string[]) => {
+    if (!result) return;
+    const extras = overrideExtra ?? extraCodes;
+    const combined = [...result.codes.map((c) => c.code), ...extras];
+    if (combined.length === 0) {
+      setManualValidation(null);
+      return;
+    }
+    setValidatingCodes(true);
+    setValidationError(null);
+    try {
+      const resp = await authFetch('/api/validate-codes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ codes: combined }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setValidationError(data?.error ?? 'Unable to validate code set.');
+        return;
+      }
+      setManualValidation(data as ManualCodeValidationResult);
+    } catch {
+      setValidationError('Network error while validating code set.');
+    } finally {
+      setValidatingCodes(false);
+    }
+  };
+
+  const handleAddExtraCodes = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = extraCodeInput
+      .split(/[\s,;]+/)
+      .map((c) => c.trim().toUpperCase())
+      .filter(Boolean);
+    if (parsed.length === 0) return;
+    const next = [...new Set([...extraCodes, ...parsed])];
+    setExtraCodes(next);
+    setExtraCodeInput('');
+    void runManualValidation(next);
+  };
+
+  const handleRemoveExtraCode = (code: string) => {
+    const next = extraCodes.filter((c) => c !== code);
+    setExtraCodes(next);
+    if (next.length === 0) {
+      setManualValidation(null);
+      setValidationError(null);
+    } else {
+      void runManualValidation(next);
     }
   };
 
@@ -730,15 +794,113 @@ export function AutoCoderView({
                   </div>
                 )}
 
-                {/* Tab: CDC Tabular XML Rules Validation */}
+                {/* Tab: CDC Tabular XML Rules Validation + Manual Recheck */}
                 {activeTab === 'rules' && result && (
                   <div className="divide-y divide-line">
-                    {(!result.tabularValidationIssues || result.tabularValidationIssues.length === 0) ? (
-                      <div className="p-8 text-center text-sm text-ink-muted">
-                        Zero Excludes1 conflicts or missing Tabular XML notes flagged for this code set.
+                    <div className="bg-canvas/50 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-semibold text-ink">Recheck code set with extra ICD-10-CM code(s)</p>
+                          <p className="text-[11px] text-ink-muted">
+                            Verify existence, billability (non-header), and FY2027 Excludes1 conflicts before sign-off.
+                          </p>
+                        </div>
+                        {manualValidation && (
+                          <span
+                            className={`text-xs font-semibold ${
+                              manualValidation.allValid
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-red-700 dark:text-red-400'
+                            }`}
+                          >
+                            {manualValidation.allValid
+                              ? 'All checked codes valid & billable'
+                              : `${manualValidation.errorCount} issue(s) found`}
+                          </span>
+                        )}
                       </div>
-                    ) : (
-                      result.tabularValidationIssues.map((issue) => (
+
+                      <form onSubmit={handleAddExtraCodes} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={extraCodeInput}
+                          onChange={(e) => setExtraCodeInput(e.target.value)}
+                          placeholder="Add code(s) to test (e.g., E10.65, E11, Z99.999)..."
+                          className="flex-1 rounded-lg border border-line bg-surface px-3 py-1.5 font-mono text-xs text-ink placeholder:text-ink-muted focus:border-accent"
+                        />
+                        <button
+                          type="submit"
+                          disabled={validatingCodes || !extraCodeInput.trim()}
+                          className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          {validatingCodes ? 'Checking...' : 'Validate'}
+                        </button>
+                      </form>
+
+                      {extraCodes.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] text-ink-muted mr-1">Added for recheck:</span>
+                          {extraCodes.map((c) => {
+                            const status = manualValidation?.checkedCodes.find((x) => x.code === c)?.status;
+                            return (
+                              <span
+                                key={c}
+                                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] ${
+                                  status === 'unknown' || status === 'header_only'
+                                    ? 'border-red-300 dark:border-red-800 bg-red-50/70 dark:bg-red-950/40 text-red-800 dark:text-red-200'
+                                    : 'border-line bg-surface text-ink'
+                                }`}
+                              >
+                                {c}
+                                {status === 'unknown' && <span className="font-sans text-[10px]">(unknown)</span>}
+                                {status === 'header_only' && <span className="font-sans text-[10px]">(header)</span>}
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveExtraCode(c)}
+                                  aria-label={`Remove ${c} from recheck`}
+                                  className="hover:text-red-600 cursor-pointer"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {validationError && (
+                        <p className="text-xs text-red-700 dark:text-red-300">{validationError}</p>
+                      )}
+
+                      {manualValidation && (manualValidation.unknownCodes.length > 0 || manualValidation.headerCodes.length > 0) && (
+                        <div className="space-y-1 text-xs text-red-700 dark:text-red-300">
+                          {manualValidation.unknownCodes.length > 0 && (
+                            <p>
+                              <span className="font-semibold">Unknown in FY2027 index:</span>{' '}
+                              <span className="font-mono">{manualValidation.unknownCodes.join(', ')}</span>
+                            </p>
+                          )}
+                          {manualValidation.headerCodes.length > 0 && (
+                            <p>
+                              <span className="font-semibold">Non-billable header code(s):</span>{' '}
+                              <span className="font-mono">{manualValidation.headerCodes.join(', ')}</span> — select a more specific child code.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {(() => {
+                      const activeIssues = manualValidation ? manualValidation.issues : (result.tabularValidationIssues ?? []);
+                      if (activeIssues.length === 0) {
+                        return (
+                          <div className="p-8 text-center text-sm text-ink-muted">
+                            Zero Excludes1 conflicts or missing Tabular XML notes flagged for this code set.
+                          </div>
+                        );
+                      }
+                      return activeIssues.map((issue) => (
                         <div key={issue.id} className="p-4 space-y-1">
                           <div className="flex flex-wrap items-baseline gap-2">
                             <span
@@ -765,8 +927,8 @@ export function AutoCoderView({
                           </div>
                           <p className="text-xs text-ink-secondary leading-relaxed">{issue.message}</p>
                         </div>
-                      ))
-                    )}
+                      ));
+                    })()}
                   </div>
                 )}
 

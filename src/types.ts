@@ -231,3 +231,39 @@ export interface WhoClientConfig {
   oauthConfigured: boolean;
   warning?: string;
 }
+
+export interface ManualCodeCheckItem {
+  input: string;
+  code: string;
+  status: 'valid_billable' | 'header_only' | 'unknown';
+  description?: string;
+  billable: boolean;
+}
+
+export interface ManualCodeValidationResult {
+  allValid: boolean;
+  checkedCodes: ManualCodeCheckItem[];
+  unknownCodes: string[];
+  headerCodes: string[];
+  issues: TabularValidationIssue[];
+  errorCount: number;
+  warningCount: number;
+}
+
+export interface WhoIcdEntityDetails {
+  entityUri: string | null;
+  code: string | null;
+  title: string | null;
+  fullySpecifiedName: string | null;
+  definition: string | null;
+  releaseId: string | null;
+  releaseDate: string | null;
+  classKind: string | null;
+  isCodeBearing: boolean;
+  synonyms: string[];
+  inclusionTerms: string[];
+  exclusionTerms: string[];
+  codingNotes: string[];
+  codingHints: string[];
+  browserUrl: string | null;
+}

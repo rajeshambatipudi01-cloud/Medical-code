@@ -199,6 +199,63 @@ export async function handleStaticApi(input: RequestInfo | URL, init: RequestIni
     });
   }
 
+  if (pathname === '/api/validate-codes') {
+    const body = parseJsonBody(init);
+    const rawCodes = Array.isArray(body.codes)
+      ? body.codes.filter((x): x is string => typeof x === 'string').slice(0, 60)
+      : [];
+    if (rawCodes.length === 0) {
+      return jsonResponse({ error: 'Provide at least one ICD-10-CM code to validate.' }, 400);
+    }
+    return jsonResponse(index.validateManualCodeSet(rawCodes));
+  }
+
+  if (pathname === '/api/who/entity') {
+    const body = parseJsonBody(init);
+    const uri = typeof body.uri === 'string' ? body.uri.trim() : '';
+    const lang = typeof body.language === 'string' && /^[a-z]{2}(?:-[A-Z]{2})?$/.test(body.language) ? body.language : 'en';
+    if (!uri) return jsonResponse({ error: 'WHO ICD-11 entity URI is required.' }, 400);
+    try {
+      const parsedUri = new URL(uri);
+      const isWhoHost = /^id\.who\.int$/i.test(parsedUri.hostname) || /^icd11restapi-developer-test\.azurewebsites\.net$/i.test(parsedUri.hostname);
+      if (!isWhoHost || !/^\/icd\/(release\/11\/|entity\/)/i.test(parsedUri.pathname)) {
+        return jsonResponse({ error: 'Invalid or disallowed WHO ICD-11 entity URI.' }, 400);
+      }
+      const target = `https://icd11restapi-developer-test.azurewebsites.net${parsedUri.pathname}${parsedUri.search}`;
+      const resp = await fetch(target, {
+        headers: {
+          Accept: 'application/json',
+          'Accept-Language': lang,
+          'API-Version': 'v2',
+        },
+      });
+      if (!resp.ok) {
+        return jsonResponse({ error: `WHO ICD-11 test server returned HTTP ${resp.status}.` }, 502);
+      }
+      const { isCodeBearingWhoEntity, parseWhoIcdConcept } = await import('../../server/whoIcdSchema.ts');
+      const concept = parseWhoIcdConcept(await resp.json());
+      return jsonResponse({
+        entityUri: concept.entityUri,
+        code: concept.code,
+        title: concept.title,
+        fullySpecifiedName: concept.fullySpecifiedName,
+        definition: concept.definition ?? concept.longDefinition,
+        releaseId: concept.releaseId,
+        releaseDate: concept.releaseDate,
+        classKind: concept.classKind,
+        isCodeBearing: isCodeBearingWhoEntity(concept),
+        synonyms: concept.synonyms.slice(0, 8),
+        inclusionTerms: concept.inclusionTerms.slice(0, 8),
+        exclusionTerms: concept.exclusionTerms.slice(0, 8),
+        codingNotes: concept.codingNotes.slice(0, 6),
+        codingHints: concept.codingHints.slice(0, 6),
+        browserUrl: concept.browserUrl,
+      });
+    } catch {
+      return jsonResponse({ error: 'Unable to load WHO ICD-11 entity details from developer test server.' }, 502);
+    }
+  }
+
   if (pathname === '/api/benchmark') {
     return jsonResponse(runBenchmarkSuite(index));
   }

@@ -204,3 +204,90 @@ export async function fetchWhoAccessToken(): Promise<string> {
   };
   return data.access_token;
 }
+
+/**
+ * Validates and maps a WHO ICD entity URI onto the configured WHO API origin
+ * to prevent SSRF while supporting both production id.who.int and the public
+ * developer test server.
+ */
+export function resolveWhoEntityUrl(rawUri: string, config: WhoClientConfig = getWhoClientConfig()): string | null {
+  const trimmed = rawUri.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  if (isPrivateMetadataHost(parsed.hostname)) return null;
+  if (!/^\/icd\/(release\/11\/|entity\/)/i.test(parsed.pathname)) return null;
+
+  let targetOrigin: string;
+  try {
+    targetOrigin = new URL(config.apiServerUrl).origin;
+  } catch {
+    return null;
+  }
+
+  const isOfficialHost = /^id\.who\.int$/i.test(parsed.hostname);
+  const isDevTestHost = /^icd11restapi-developer-test\.azurewebsites\.net$/i.test(parsed.hostname);
+  const matchesConfiguredOrigin = parsed.origin === targetOrigin;
+
+  if (!isOfficialHost && !isDevTestHost && !matchesConfiguredOrigin) return null;
+
+  return `${targetOrigin}${parsed.pathname}${parsed.search}`;
+}
+
+export async function fetchWhoEntityDetails(rawUri: string, language = 'en') {
+  const { isCodeBearingWhoEntity, parseWhoIcdConcept } = await import('./whoIcdSchema.ts');
+  const config = getWhoClientConfig();
+  const targetUrl = resolveWhoEntityUrl(rawUri, config);
+  if (!targetUrl) {
+    throw new Error('Invalid or disallowed WHO ICD-11 entity URI.');
+  }
+
+  const safeLang = /^[a-z]{2}(?:-[A-Z]{2})?$/.test(language) ? language : 'en';
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Accept-Language': safeLang,
+    'API-Version': 'v2',
+  };
+  if (config.apiSecured) {
+    const token = await fetchWhoAccessToken();
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  let resp: Response;
+  try {
+    resp = await fetch(targetUrl, { headers, signal: controller.signal });
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  if (!resp.ok) {
+    throw new Error(`WHO ICD-11 API returned HTTP ${resp.status} while loading entity details.`);
+  }
+
+  const payload = await resp.json();
+  const concept = parseWhoIcdConcept(payload);
+  return {
+    entityUri: concept.entityUri,
+    code: concept.code,
+    title: concept.title,
+    fullySpecifiedName: concept.fullySpecifiedName,
+    definition: concept.definition ?? concept.longDefinition,
+    releaseId: concept.releaseId,
+    releaseDate: concept.releaseDate,
+    classKind: concept.classKind,
+    isCodeBearing: isCodeBearingWhoEntity(concept),
+    synonyms: concept.synonyms.slice(0, 8),
+    inclusionTerms: concept.inclusionTerms.slice(0, 8),
+    exclusionTerms: concept.exclusionTerms.slice(0, 8),
+    codingNotes: concept.codingNotes.slice(0, 6),
+    codingHints: concept.codingHints.slice(0, 6),
+    browserUrl: concept.browserUrl,
+  };
+}

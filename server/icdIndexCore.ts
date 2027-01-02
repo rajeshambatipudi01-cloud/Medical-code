@@ -374,6 +374,93 @@ export class Icd10CmIndexCore {
     return issues;
   }
 
+  /**
+   * Validates a coder-supplied ICD-10-CM code list for unknown codes,
+   * non-billable header codes, and official FY2027 Tabular XML conflicts.
+   */
+  public validateManualCodeSet(codes: string[]): {
+    allValid: boolean;
+    checkedCodes: Array<{
+      input: string;
+      code: string;
+      status: 'valid_billable' | 'header_only' | 'unknown';
+      description?: string;
+      billable: boolean;
+    }>;
+    unknownCodes: string[];
+    headerCodes: string[];
+    issues: TabularValidationIssue[];
+    errorCount: number;
+    warningCount: number;
+  } {
+    const seen = new Set<string>();
+    const checkedCodes: Array<{
+      input: string;
+      code: string;
+      status: 'valid_billable' | 'header_only' | 'unknown';
+      description?: string;
+      billable: boolean;
+    }> = [];
+    const unknownCodes: string[] = [];
+    const headerCodes: string[] = [];
+    const resolvedCodes: string[] = [];
+
+    for (const raw of codes) {
+      const input = String(raw ?? '').trim();
+      if (!input) continue;
+      const normalized = input.toUpperCase().replace(/[^A-Z0-9.]/g, '');
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+
+      const rec = this.getByCode(normalized);
+      if (!rec) {
+        unknownCodes.push(normalized);
+        checkedCodes.push({
+          input,
+          code: normalized,
+          status: 'unknown',
+          billable: false,
+        });
+      } else if (!rec.billable) {
+        headerCodes.push(rec.code);
+        resolvedCodes.push(rec.code);
+        checkedCodes.push({
+          input,
+          code: rec.code,
+          status: 'header_only',
+          description: rec.longDesc,
+          billable: false,
+        });
+      } else {
+        resolvedCodes.push(rec.code);
+        checkedCodes.push({
+          input,
+          code: rec.code,
+          status: 'valid_billable',
+          description: rec.longDesc,
+          billable: true,
+        });
+      }
+    }
+
+    const issues = this.validateCodeSet(resolvedCodes);
+    const errorCount =
+      unknownCodes.length +
+      headerCodes.length +
+      issues.filter((i) => i.severity === 'error').length;
+    const warningCount = issues.filter((i) => i.severity === 'warning').length;
+
+    return {
+      allValid: errorCount === 0,
+      checkedCodes,
+      unknownCodes,
+      headerCodes,
+      issues,
+      errorCount,
+      warningCount,
+    };
+  }
+
   public search(
     query: string,
     options: { billableOnly?: boolean; chapter?: string; limit?: number } = {},

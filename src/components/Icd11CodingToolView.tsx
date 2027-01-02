@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookmarkPlus, Check, Copy, Download, ExternalLink, Search, Trash2, X } from 'lucide-react';
+import { BookmarkPlus, Check, ChevronDown, ChevronUp, Copy, Download, ExternalLink, Info, Search, Trash2, X } from 'lucide-react';
 import * as ECT from '@whoicd/icd11ect';
 import '@whoicd/icd11ect/style.css';
-import type { PlaybookEntry, WhoClientConfig } from '../types.ts';
+import type { PlaybookEntry, WhoClientConfig, WhoIcdEntityDetails } from '../types.ts';
 import { authFetch } from '../lib/authFetch.ts';
 import { downloadTextFile, escapeCsvCell } from '../lib/exportUtils.ts';
 
@@ -55,6 +55,10 @@ export function Icd11CodingToolView({
   const [selected, setSelected] = useState<SelectedIcd11Item[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [ectReady, setEctReady] = useState(false);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [entityDetails, setEntityDetails] = useState<Record<string, WhoIcdEntityDetails>>({});
+  const [loadingEntityId, setLoadingEntityId] = useState<string | null>(null);
+  const [entityError, setEntityError] = useState<Record<string, string>>({});
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const configuredKeyRef = useRef<string | null>(null);
@@ -229,6 +233,45 @@ export function Icd11CodingToolView({
         .join(','),
     );
     downloadTextFile(`who-icd11-${releaseId}-codes.csv`, [headers.map(escapeCsvCell).join(','), ...rows].join('\n'), 'text/csv;charset=utf-8');
+  };
+
+  const handleToggleDetails = async (item: SelectedIcd11Item) => {
+    if (expandedId === item.id) {
+      setExpandedId(null);
+      return;
+    }
+    setExpandedId(item.id);
+    if (entityDetails[item.id]) return;
+
+    const uri = item.linearizationUri || item.foundationUri;
+    if (!uri) {
+      setEntityError((prev) => ({ ...prev, [item.id]: 'No WHO entity URI available for this selection.' }));
+      return;
+    }
+
+    setLoadingEntityId(item.id);
+    setEntityError((prev) => {
+      const next = { ...prev };
+      delete next[item.id];
+      return next;
+    });
+    try {
+      const resp = await authFetch('/api/who/entity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uri, language }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setEntityError((prev) => ({ ...prev, [item.id]: data?.error ?? 'Unable to load WHO entity details.' }));
+        return;
+      }
+      setEntityDetails((prev) => ({ ...prev, [item.id]: data as WhoIcdEntityDetails }));
+    } catch {
+      setEntityError((prev) => ({ ...prev, [item.id]: 'Network error while loading WHO entity details.' }));
+    } finally {
+      setLoadingEntityId(null);
+    }
   };
 
   const modeLabel =
@@ -516,16 +559,85 @@ export function Icd11CodingToolView({
                       </button>
                     </div>
                   </div>
-                  {item.linearizationUri && /^https?:\/\//i.test(item.linearizationUri) && (
-                    <a
-                      href={item.linearizationUri}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-mono text-[11px] text-accent-ink hover:underline truncate max-w-full"
-                    >
-                      <ExternalLink className="h-3 w-3 shrink-0" />
-                      <span className="truncate">{item.linearizationUri}</span>
-                    </a>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {item.linearizationUri && /^https?:\/\//i.test(item.linearizationUri) && (
+                      <a
+                        href={item.linearizationUri}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-mono text-[11px] text-accent-ink hover:underline truncate max-w-[200px]"
+                      >
+                        <ExternalLink className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{item.linearizationUri}</span>
+                      </a>
+                    )}
+                    {(item.linearizationUri || item.foundationUri) && (
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleDetails(item)}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-secondary hover:text-ink cursor-pointer ml-auto"
+                      >
+                        <Info className="h-3 w-3" />
+                        {expandedId === item.id ? 'Hide details' : 'Inspect details'}
+                        {expandedId === item.id ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                      </button>
+                    )}
+                  </div>
+
+                  {expandedId === item.id && (
+                    <div className="mt-2 rounded-lg border border-line bg-canvas/70 p-3 text-[11px] space-y-2 text-ink-secondary">
+                      {loadingEntityId === item.id && (
+                        <p className="text-ink-muted">Loading WHO JSON-LD metadata...</p>
+                      )}
+                      {entityError[item.id] && (
+                        <p className="text-red-700 dark:text-red-300">{entityError[item.id]}</p>
+                      )}
+                      {entityDetails[item.id] && (() => {
+                        const d = entityDetails[item.id];
+                        return (
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-ink-muted">
+                              {d.classKind && <span className="capitalize">{d.classKind}</span>}
+                              {d.releaseId && <span>· Release {d.releaseId}</span>}
+                              <span>· {d.isCodeBearing ? 'Code-bearing entity' : 'Hierarchy node (non-codable)'}</span>
+                            </div>
+                            {d.definition && (
+                              <p className="leading-relaxed text-ink">
+                                <span className="font-semibold">Definition: </span>
+                                {d.definition}
+                              </p>
+                            )}
+                            {d.synonyms.length > 0 && (
+                              <p>
+                                <span className="font-semibold text-ink">Synonyms: </span>
+                                {d.synonyms.slice(0, 5).join('; ')}
+                              </p>
+                            )}
+                            {d.inclusionTerms.length > 0 && (
+                              <p>
+                                <span className="font-semibold text-ink">Inclusions: </span>
+                                {d.inclusionTerms.slice(0, 5).join('; ')}
+                              </p>
+                            )}
+                            {d.exclusionTerms.length > 0 && (
+                              <p>
+                                <span className="font-semibold text-amber-800 dark:text-amber-300">Exclusions: </span>
+                                {d.exclusionTerms.slice(0, 5).join('; ')}
+                              </p>
+                            )}
+                            {d.codingNotes.length > 0 && (
+                              <p>
+                                <span className="font-semibold text-ink">Coding notes: </span>
+                                {d.codingNotes.slice(0, 3).join(' ')}
+                              </p>
+                            )}
+                            {!d.definition && d.synonyms.length === 0 && d.inclusionTerms.length === 0 && d.exclusionTerms.length === 0 && d.codingNotes.length === 0 && (
+                              <p className="text-ink-muted">No additional WHO definition or coding notes published for this entity.</p>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
                   )}
                 </div>
               ))

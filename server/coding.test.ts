@@ -288,3 +288,37 @@ test('WHO ICD JSON-LD schema adapter parses compact and full URI keys safely', a
   assert.throws(() => parseWhoIcdConcept(null), /must be a JSON object/);
 });
 
+test('validateManualCodeSet catches unknown codes, non-billable headers, and Excludes1 conflicts', () => {
+  const res = index.validateManualCodeSet(['E11.65', 'E10.65', 'E11', 'Z99.999']);
+  assert.equal(res.allValid, false);
+  assert.deepEqual(res.unknownCodes, ['Z99.999']);
+  assert.deepEqual(res.headerCodes, ['E11']);
+  assert.ok(res.issues.some((i) => i.ruleType === 'Excludes1' && i.severity === 'error'));
+  assert.ok(res.errorCount >= 3);
+
+  const ok = index.validateManualCodeSet(['E11.65', 'I10']);
+  assert.equal(ok.allValid, true);
+  assert.equal(ok.unknownCodes.length, 0);
+  assert.equal(ok.headerCodes.length, 0);
+});
+
+test('resolveWhoEntityUrl enforces SSRF host and path allow-lists', async () => {
+  const { resolveWhoEntityUrl } = await import('./whoIcd11.ts');
+  const devConfig = {
+    apiServerUrl: 'https://icd11restapi-developer-test.azurewebsites.net',
+    apiSecured: false,
+    mode: 'developer_test' as const,
+    releaseId: '2026-01',
+    linearization: 'mms',
+    oauthConfigured: false,
+  };
+  assert.equal(
+    resolveWhoEntityUrl('http://id.who.int/icd/release/11/2026-01/mms/BA00', devConfig),
+    'https://icd11restapi-developer-test.azurewebsites.net/icd/release/11/2026-01/mms/BA00',
+  );
+  assert.equal(resolveWhoEntityUrl('http://169.254.169.254/icd/entity/1', devConfig), null);
+  assert.equal(resolveWhoEntityUrl('https://evil.example.com/icd/entity/1', devConfig), null);
+  assert.equal(resolveWhoEntityUrl('https://id.who.int/admin/secret', devConfig), null);
+});
+
+
