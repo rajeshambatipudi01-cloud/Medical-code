@@ -443,27 +443,6 @@ export function runFullCodingPipeline(
       suggestions: hits.slice(0, 5).map((h) => ({ code: h.code, title: h.title, score: h.score })),
     });
     continue;
-    if (existing) continue;
-
-    const detail = index.getByCode(top.code);
-    selectedMap.set(top.code, {
-      sequence: 0,
-      oasisSlot: '',
-      code: top.code,
-      title: top.title,
-      billable: top.billable,
-      parentCode: top.parentCode,
-      matchMethod: top.matchMethod,
-      score: top.score,
-      evidenceText: item.candidate_text,
-      sourceLocation: item.source_location,
-      sourceSnippet: item.source_snippet,
-      origin: 'extracted',
-      specificityFlag: top.code !== 'N18.30' && /\bunspecified\b/i.test(top.title),
-      hasExcludes1: (detail?.rules.excludes1.length ?? 0) > 0,
-      hasCodeFirst: (detail?.rules.codeFirst.length ?? 0) > 0,
-      hasUseAdditional: (detail?.rules.useAdditionalCode.length ?? 0) > 0,
-    });
   }
 
   // Add only exact high-specificity concepts whose codes exist in the pinned FY2027 index.
