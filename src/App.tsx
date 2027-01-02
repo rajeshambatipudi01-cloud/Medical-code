@@ -206,6 +206,22 @@ export default function App() {
     });
   };
 
+  const handleAddManyPlaybook = (incoming: PlaybookEntry[]) => {
+    setPlaybook((prev) => {
+      const seen = new Set(prev.map((x) => x.code));
+      const additions = incoming.filter((e) => {
+        if (seen.has(e.code)) return false;
+        seen.add(e.code);
+        return true;
+      });
+      if (additions.length === 0) return prev;
+      const next = [...additions, ...prev];
+      savePlaybook(next);
+      showToast(`Added ${additions.length} code${additions.length === 1 ? '' : 's'} to Playbook.`);
+      return next;
+    });
+  };
+
   const handleSignOff = (review: SignedReview) => {
     setReviews((prev) => {
       const next = [review, ...prev];
@@ -228,6 +244,12 @@ export default function App() {
       saveSignedReviews(next);
       return next;
     });
+  };
+
+  const handleClearReviews = () => {
+    setReviews([]);
+    saveSignedReviews([]);
+    showToast('Shift history cleared.');
   };
 
   const jumpToExplorer = (query: string) => {
@@ -470,12 +492,17 @@ export default function App() {
           <PlaybookView
             entries={playbook}
             onAdd={handleAddPlaybook}
+            onAddMany={handleAddManyPlaybook}
             onRemove={handleRemovePlaybook}
             onJumpToExplorer={jumpToExplorer}
           />
         )}
         {active === 'history' && (
-          <ShiftHistoryView reviews={reviews} onRemove={handleRemoveReview} />
+          <ShiftHistoryView
+            reviews={reviews}
+            onRemove={handleRemoveReview}
+            onClearAll={handleClearReviews}
+          />
         )}
         {active === 'em' && <EmCalculatorView />}
         {active === 'accuracy' && <AccuracyLabView meta={meta} />}

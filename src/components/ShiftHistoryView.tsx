@@ -1,17 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, Search, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, Download, Search, Trash2 } from 'lucide-react';
 import type { SignedReview } from '../types.ts';
 import { downloadTextFile, escapeCsvCell } from '../lib/exportUtils.ts';
 
 interface ShiftHistoryViewProps {
   reviews: SignedReview[];
   onRemove: (id: string) => void;
+  onClearAll: () => void;
 }
 
-export function ShiftHistoryView({ reviews, onRemove }: ShiftHistoryViewProps) {
+export function ShiftHistoryView({ reviews, onRemove, onClearAll }: ShiftHistoryViewProps) {
   const [query, setQuery] = useState('');
   const [jurisdiction, setJurisdiction] = useState<'ALL' | 'US' | 'IN'>('ALL');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -27,7 +30,33 @@ export function ShiftHistoryView({ reviews, onRemove }: ShiftHistoryViewProps) {
     });
   }, [reviews, query, jurisdiction]);
 
-  const exportAllCsv = () => {
+  const stats = useMemo(() => {
+    let totalCodes = 0;
+    let totalQueries = 0;
+    let usCount = 0;
+    let inCount = 0;
+    for (const r of filtered) {
+      totalCodes += r.codeCount;
+      totalQueries += r.queryCount;
+      if (r.jurisdiction === 'IN') inCount += 1;
+      else usCount += 1;
+    }
+    const avgCodes = filtered.length > 0 ? (totalCodes / filtered.length).toFixed(1) : '0.0';
+    return { total: filtered.length, totalCodes, totalQueries, avgCodes, usCount, inCount };
+  }, [filtered]);
+
+  const handleCopyCodes = async (review: SignedReview) => {
+    if (review.codes.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(review.codes.map((c) => c.code).join(', '));
+      setCopiedId(review.id);
+      setTimeout(() => setCopiedId(null), 1500);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const exportSummaryCsv = () => {
     const headers = ['Signed At', 'Chart ID', 'Service Date', 'Jurisdiction', 'M1021 Primary', 'PDGM Group', 'Code Count', 'Codes', 'Queries'];
     const rows = filtered.map((r) =>
       [
@@ -44,7 +73,36 @@ export function ShiftHistoryView({ reviews, onRemove }: ShiftHistoryViewProps) {
         .map(escapeCsvCell)
         .join(','),
     );
-    downloadTextFile('shift-history.csv', [headers.map(escapeCsvCell).join(','), ...rows].join('\n'), 'text/csv;charset=utf-8');
+    downloadTextFile('shift-history-summary.csv', [headers.map(escapeCsvCell).join(','), ...rows].join('\n'), 'text/csv;charset=utf-8');
+  };
+
+  const exportDetailedCsv = () => {
+    const headers = ['Signed At', 'Chart ID', 'Service Date', 'Role', 'ICD-10-CM Code', 'Description', 'PDGM Group', 'Confidence', 'Source'];
+    const rows: string[] = [];
+    for (const r of filtered) {
+      for (const c of r.codes) {
+        rows.push(
+          [
+            r.signedAt,
+            r.patientRef,
+            r.serviceDate,
+            c.role,
+            c.code,
+            c.description,
+            c.pdgmGroup,
+            c.confidence,
+            c.sourceLocation,
+          ]
+            .map(escapeCsvCell)
+            .join(','),
+        );
+      }
+    }
+    downloadTextFile('shift-history-detailed-codes.csv', [headers.map(escapeCsvCell).join(','), ...rows].join('\n'), 'text/csv;charset=utf-8');
+  };
+
+  const exportJson = () => {
+    downloadTextFile('shift-history.json', JSON.stringify(filtered, null, 2), 'application/json;charset=utf-8');
   };
 
   return (
@@ -53,19 +111,96 @@ export function ShiftHistoryView({ reviews, onRemove }: ShiftHistoryViewProps) {
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-ink">Signed-Off Shift History</h1>
           <p className="mt-1 text-sm text-ink-muted tabular-nums">
-            {reviews.length} signed chart{reviews.length === 1 ? '' : 's'} stored locally
+            {reviews.length} signed chart{reviews.length === 1 ? '' : 's'} stored locally in this browser
           </p>
         </div>
-        <button
-          type="button"
-          onClick={exportAllCsv}
-          disabled={filtered.length === 0}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Download className="h-3.5 w-3.5" />
-          Export Shift CSV
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={exportSummaryCsv}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Summary CSV
+          </button>
+          <button
+            type="button"
+            onClick={exportDetailedCsv}
+            disabled={!filtered.some((r) => r.codes.length > 0)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Detailed CSV
+          </button>
+          <button
+            type="button"
+            onClick={exportJson}
+            disabled={filtered.length === 0}
+            className="rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            JSON
+          </button>
+          {reviews.length > 0 && (
+            confirmClear ? (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearAll();
+                    setConfirmClear(false);
+                    setExpandedId(null);
+                  }}
+                  className="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-700 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Confirm Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(false)}
+                  className="rounded-lg border border-line bg-surface px-2.5 py-2 text-xs font-medium text-ink-muted hover:text-ink whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClear(true)}
+                className="rounded-lg px-2.5 py-2 text-xs font-medium text-ink-muted hover:text-red-600 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Clear All
+              </button>
+            )
+          )}
+        </div>
       </div>
+
+      {reviews.length > 0 && (
+        <div className="rounded-xl border border-line bg-surface grid grid-cols-2 md:grid-cols-4 divide-y md:divide-y-0 md:divide-x divide-line">
+          <div className="p-3.5">
+            <p className="text-[11px] text-ink-muted">Signed Charts</p>
+            <p className="mt-0.5 font-mono text-xl font-semibold text-ink tabular-nums">
+              {stats.total}
+              <span className="ml-2 text-xs font-sans font-normal text-ink-muted">
+                ({stats.usCount} US{stats.inCount > 0 ? ` · ${stats.inCount} IN` : ''})
+              </span>
+            </p>
+          </div>
+          <div className="p-3.5">
+            <p className="text-[11px] text-ink-muted">Total Verified Codes</p>
+            <p className="mt-0.5 font-mono text-xl font-semibold text-ink tabular-nums">{stats.totalCodes}</p>
+          </div>
+          <div className="p-3.5">
+            <p className="text-[11px] text-ink-muted">Avg Codes / Chart</p>
+            <p className="mt-0.5 font-mono text-xl font-semibold text-ink tabular-nums">{stats.avgCodes}</p>
+          </div>
+          <div className="p-3.5">
+            <p className="text-[11px] text-ink-muted">Open Clinician Queries</p>
+            <p className="mt-0.5 font-mono text-xl font-semibold text-ink tabular-nums">{stats.totalQueries}</p>
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[220px] max-w-md">
@@ -133,14 +268,27 @@ export function ShiftHistoryView({ reviews, onRemove }: ShiftHistoryViewProps) {
                       {r.queryCount} queries
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onRemove(r.id)}
-                    aria-label={`Delete ${r.patientRef}`}
-                    className="rounded-md p-1.5 text-ink-muted hover:bg-surface-muted hover:text-red-600 cursor-pointer"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {r.codes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyCodes(r)}
+                        aria-label={`Copy codes for ${r.patientRef}`}
+                        title="Copy code list"
+                        className="rounded-md p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
+                      >
+                        {copiedId === r.id ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onRemove(r.id)}
+                      aria-label={`Delete ${r.patientRef}`}
+                      className="rounded-md p-1.5 text-ink-muted hover:bg-surface-muted hover:text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
                 {isOpen && (
                   <div className="border-t border-line bg-canvas/60 px-11 py-3 space-y-2 text-xs">
