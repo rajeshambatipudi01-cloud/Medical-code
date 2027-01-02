@@ -813,9 +813,8 @@ async function start() {
     });
   }
 
-  const HOST = process.env.HOST || '127.0.0.1';
-  app.listen(PORT, HOST, () => {
-  const httpServer = app.listen(PORT, '0.0.0.0', () => {
+  const HOST = process.env.HOST || '0.0.0.0';
+  const httpServer = app.listen(PORT, HOST, () => {
     console.log(`Homecare Coding Workbench listening on http://localhost:${PORT}`);
   });
 
