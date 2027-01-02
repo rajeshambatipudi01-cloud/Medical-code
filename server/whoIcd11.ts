@@ -17,9 +17,18 @@ export interface WhoClientConfig {
 interface CachedToken {
   accessToken: string;
   expiresAtMs: number;
+  credFingerprint: string;
 }
 
 let cachedToken: CachedToken | null = null;
+
+function readCleanEnv(name: string): string {
+  const raw = (process.env[name] ?? '').trim();
+  if (raw.length >= 2 && ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")))) {
+    return raw.slice(1, -1).trim();
+  }
+  return raw;
+}
 
 function isPrivateMetadataHost(hostname: string): boolean {
   const h = hostname.toLowerCase();
@@ -40,18 +49,31 @@ export function validateWhoBaseUrl(rawUrl: string): string | null {
 }
 
 export function isWhoOauthConfigured(): boolean {
-  return Boolean(process.env.WHO_ICD_CLIENT_ID?.trim() && process.env.WHO_ICD_CLIENT_SECRET?.trim());
+  return Boolean(readCleanEnv('WHO_ICD_CLIENT_ID') && readCleanEnv('WHO_ICD_CLIENT_SECRET'));
 }
 
 function getReleaseId(): string {
-  const raw = process.env.WHO_ICD_RELEASE?.trim();
+  const raw = readCleanEnv('WHO_ICD_RELEASE');
   return raw && /^\d{4}-\d{2}$/.test(raw) ? raw : DEFAULT_RELEASE_ID;
+}
+
+function getCredentialWarning(): string | undefined {
+  const hasId = Boolean(readCleanEnv('WHO_ICD_CLIENT_ID'));
+  const hasSecret = Boolean(readCleanEnv('WHO_ICD_CLIENT_SECRET'));
+  if (hasId && !hasSecret) {
+    return 'WHO_ICD_CLIENT_ID is set, but WHO_ICD_CLIENT_SECRET is missing. Add both in Settings → Secrets to enable production OAuth.';
+  }
+  if (!hasId && hasSecret) {
+    return 'WHO_ICD_CLIENT_SECRET is set, but WHO_ICD_CLIENT_ID is missing. Add both in Settings → Secrets to enable production OAuth.';
+  }
+  return undefined;
 }
 
 export function getWhoClientConfig(): WhoClientConfig {
   const oauthConfigured = isWhoOauthConfigured();
   const releaseId = getReleaseId();
-  const customRaw = process.env.WHO_ICD_BASE_URL?.trim() ?? '';
+  const partialWarning = getCredentialWarning();
+  const customRaw = readCleanEnv('WHO_ICD_BASE_URL');
   const validatedCustom = customRaw ? validateWhoBaseUrl(customRaw) : null;
 
   if (customRaw && !validatedCustom) {
@@ -62,12 +84,25 @@ export function getWhoClientConfig(): WhoClientConfig {
       releaseId,
       linearization: DEFAULT_LINEARIZATION,
       oauthConfigured,
-      warning: 'WHO_ICD_BASE_URL was ignored because it was not a valid http/https URL.',
+      warning: partialWarning ?? 'WHO_ICD_BASE_URL was ignored because it was not a valid http/https URL.',
     };
   }
 
   if (validatedCustom) {
     const isOfficialWhoCloud = /^https:\/\/id\.who\.int\b/i.test(validatedCustom);
+    if (isOfficialWhoCloud && !oauthConfigured) {
+      return {
+        apiServerUrl: DEFAULT_DEV_TEST_BASE,
+        apiSecured: false,
+        mode: 'developer_test',
+        releaseId,
+        linearization: DEFAULT_LINEARIZATION,
+        oauthConfigured: false,
+        warning:
+          partialWarning ??
+          'id.who.int requires both WHO_ICD_CLIENT_ID and WHO_ICD_CLIENT_SECRET. Falling back to the public developer test server.',
+      };
+    }
     return {
       apiServerUrl: validatedCustom,
       apiSecured: isOfficialWhoCloud && oauthConfigured,
@@ -75,6 +110,7 @@ export function getWhoClientConfig(): WhoClientConfig {
       releaseId,
       linearization: DEFAULT_LINEARIZATION,
       oauthConfigured,
+      warning: partialWarning,
     };
   }
 
@@ -96,6 +132,7 @@ export function getWhoClientConfig(): WhoClientConfig {
     releaseId,
     linearization: DEFAULT_LINEARIZATION,
     oauthConfigured: false,
+    warning: partialWarning,
   };
 }
 
@@ -104,29 +141,46 @@ export function getWhoClientConfig(): WhoClientConfig {
  * strictly on the server so client_id / client_secret never reach the browser.
  */
 export async function fetchWhoAccessToken(): Promise<string> {
-  const clientId = process.env.WHO_ICD_CLIENT_ID?.trim();
-  const clientSecret = process.env.WHO_ICD_CLIENT_SECRET?.trim();
+  const clientId = readCleanEnv('WHO_ICD_CLIENT_ID');
+  const clientSecret = readCleanEnv('WHO_ICD_CLIENT_SECRET');
   if (!clientId || !clientSecret) {
-    throw new Error('WHO ICD-11 OAuth credentials are not configured in Settings → Secrets.');
+    throw new Error('WHO ICD-11 OAuth credentials (WHO_ICD_CLIENT_ID and WHO_ICD_CLIENT_SECRET) are not configured in Settings → Secrets.');
   }
 
+  const credFingerprint = `${clientId.length}:${clientId.slice(0, 6)}:${clientSecret.length}`;
   const now = Date.now();
-  if (cachedToken && cachedToken.expiresAtMs - 60_000 > now) {
+  if (cachedToken && cachedToken.credFingerprint === credFingerprint && cachedToken.expiresAtMs - 60_000 > now) {
     return cachedToken.accessToken;
   }
 
-  const basicAuth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+  const body = new URLSearchParams({
+    grant_type: 'client_credentials',
+    scope: 'icdapi_access',
+    client_id: clientId,
+    client_secret: clientSecret,
+  });
+
   const resp = await fetch(WHO_TOKEN_URL, {
     method: 'POST',
     headers: {
-      Authorization: `Basic ${basicAuth}`,
       'Content-Type': 'application/x-www-form-urlencoded',
     },
-    body: 'grant_type=client_credentials&scope=icdapi_access',
+    body: body.toString(),
   });
 
   if (!resp.ok) {
-    throw new Error(`WHO token endpoint responded with HTTP ${resp.status}.`);
+    let detail = `WHO token endpoint responded with HTTP ${resp.status}.`;
+    try {
+      const errBody = (await resp.json()) as { error?: string; error_description?: string };
+      if (errBody.error === 'invalid_client') {
+        detail = 'WHO rejected WHO_ICD_CLIENT_ID / WHO_ICD_CLIENT_SECRET (invalid_client). Verify both keys from icd.who.int/icdapi/Account/Login.';
+      } else if (errBody.error_description || errBody.error) {
+        detail = `WHO OAuth error: ${errBody.error_description || errBody.error}`;
+      }
+    } catch {
+      // keep default HTTP status message
+    }
+    throw new Error(detail);
   }
 
   const data = (await resp.json()) as { access_token?: string; expires_in?: number };
@@ -138,6 +192,7 @@ export async function fetchWhoAccessToken(): Promise<string> {
   cachedToken = {
     accessToken: data.access_token,
     expiresAtMs: now + ttlSec * 1000,
+    credFingerprint,
   };
   return data.access_token;
 }

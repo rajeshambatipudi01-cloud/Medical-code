@@ -157,21 +157,39 @@ test('WHO ICD-11 config validates base URLs and selects test vs OAuth mode safel
   const prevId = process.env.WHO_ICD_CLIENT_ID;
   const prevSecret = process.env.WHO_ICD_CLIENT_SECRET;
   const prevBase = process.env.WHO_ICD_BASE_URL;
+  const prevRelease = process.env.WHO_ICD_RELEASE;
   delete process.env.WHO_ICD_CLIENT_ID;
   delete process.env.WHO_ICD_CLIENT_SECRET;
   delete process.env.WHO_ICD_BASE_URL;
+  delete process.env.WHO_ICD_RELEASE;
   try {
     const devCfg = getWhoClientConfig();
     assert.equal(devCfg.mode, 'developer_test');
     assert.equal(devCfg.apiSecured, false);
     assert.equal(devCfg.releaseId, '2026-01');
+    assert.equal(devCfg.warning, undefined);
 
-    process.env.WHO_ICD_CLIENT_ID = 'demo-id';
-    process.env.WHO_ICD_CLIENT_SECRET = 'demo-secret';
+    process.env.WHO_ICD_CLIENT_ID = 'only-id';
+    const partialCfg = getWhoClientConfig();
+    assert.equal(partialCfg.mode, 'developer_test');
+    assert.ok(partialCfg.warning?.includes('WHO_ICD_CLIENT_SECRET'));
+
+    delete process.env.WHO_ICD_CLIENT_ID;
+    process.env.WHO_ICD_BASE_URL = 'https://id.who.int';
+    const unauthProdBase = getWhoClientConfig();
+    assert.equal(unauthProdBase.mode, 'developer_test');
+    assert.equal(unauthProdBase.apiSecured, false);
+    assert.ok(unauthProdBase.warning?.includes('WHO_ICD_CLIENT_ID'));
+
+    delete process.env.WHO_ICD_BASE_URL;
+    process.env.WHO_ICD_CLIENT_ID = '"demo-id"';
+    process.env.WHO_ICD_CLIENT_SECRET = "'demo-secret'";
+    process.env.WHO_ICD_RELEASE = '2025-01';
     const prodCfg = getWhoClientConfig();
     assert.equal(prodCfg.mode, 'production_oauth');
     assert.equal(prodCfg.apiSecured, true);
     assert.equal(prodCfg.apiServerUrl, 'https://id.who.int');
+    assert.equal(prodCfg.releaseId, '2025-01');
 
     process.env.WHO_ICD_BASE_URL = 'http://169.254.169.254/bad';
     const blocked = getWhoClientConfig();
@@ -181,5 +199,6 @@ test('WHO ICD-11 config validates base URLs and selects test vs OAuth mode safel
     if (prevId !== undefined) process.env.WHO_ICD_CLIENT_ID = prevId; else delete process.env.WHO_ICD_CLIENT_ID;
     if (prevSecret !== undefined) process.env.WHO_ICD_CLIENT_SECRET = prevSecret; else delete process.env.WHO_ICD_CLIENT_SECRET;
     if (prevBase !== undefined) process.env.WHO_ICD_BASE_URL = prevBase; else delete process.env.WHO_ICD_BASE_URL;
+    if (prevRelease !== undefined) process.env.WHO_ICD_RELEASE = prevRelease; else delete process.env.WHO_ICD_RELEASE;
   }
 });

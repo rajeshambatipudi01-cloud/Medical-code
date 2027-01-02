@@ -115,14 +115,15 @@ export function Icd11CodingToolView({ onAddPlaybook }: Icd11CodingToolViewProps)
 
       if (config.apiSecured) {
         callbacks.getNewTokenFunction = async () => {
-          try {
-            const resp = await authFetch('/api/who/token');
-            if (!resp.ok) return null;
-            const data = (await resp.json()) as { token?: string };
-            return data.token ?? null;
-          } catch {
-            return null;
+          const resp = await authFetch('/api/who/token');
+          const data = (await resp.json().catch(() => ({}))) as { token?: string; error?: string };
+          if (!resp.ok || !data.token) {
+            const message = data.error || 'Unable to obtain WHO ICD-11 access token.';
+            setLoadError(message);
+            throw new Error(message);
           }
+          setLoadError(null);
+          return data.token;
         };
       }
 

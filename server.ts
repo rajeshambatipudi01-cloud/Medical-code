@@ -9,7 +9,7 @@ import { runBenchmarkSuite } from './server/benchmark.ts';
 import { analyzeClinicalDocumentWithAi } from './server/clinicalAi.ts';
 import { AuthManager } from './server/auth.ts';
 import { calculateEmEstimate, type MdmLevel } from './server/emCalculator.ts';
-import { fetchWhoAccessToken, getWhoClientConfig } from './server/whoIcd11.ts';
+import { fetchWhoAccessToken, getWhoClientConfig, isWhoOauthConfigured } from './server/whoIcd11.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -132,7 +132,7 @@ async function startServer() {
       chapters: icdIndex.chapters,
       aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
       aiModel: process.env.CLINICAL_AI_MODEL?.trim() || 'gemini-helium',
-      whoConfigured: Boolean(process.env.WHO_ICD_CLIENT_ID?.trim() && process.env.WHO_ICD_CLIENT_SECRET?.trim()),
+      whoConfigured: isWhoOauthConfigured(),
     });
   });
 
