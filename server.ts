@@ -137,6 +137,14 @@ async function start() {
   });
 
   app.get('/api/india/autocode', async (req, res) => {
+    if (!resolveServerGateConfig().codingEnabled) {
+      res.status(423).json({
+        status: 'blocked_by_gate',
+        coding_status: 'not_performed',
+        blocked_reasons: [{ gate: 'coding_enabled_lock', message: 'India coding remains disabled until the national profile and reference release are independently validated.' }],
+      });
+      return;
+    }
     const status = getWhoIcd11Status();
     if (!status.configured) {
       res.status(503).json({
@@ -264,6 +272,15 @@ async function start() {
   });
 
   app.post('/api/pipeline/run', async (req, res) => {
+    if (!resolveServerGateConfig().codingEnabled) {
+      res.status(423).json({
+        status: 'blocked_by_gate',
+        coding_status: 'not_performed',
+        blocked_reasons: [{ gate: 'coding_enabled_lock', message: 'Coding pipeline is disabled until reference provenance, completeness, and clinical validation are approved.' }],
+        code_candidates: [],
+      });
+      return;
+    }
     try {
       const body = req.body as {
         note_text?: string;
