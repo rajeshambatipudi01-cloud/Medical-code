@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { Icd10CmIndex } from './server/icdIndex.ts';
 import type { CodeMatch } from './server/icdIndex.ts';
 import { extractEvidenceFromText } from './server/extractor.ts';
+import { analyzeClinicalDocumentWithAi } from './server/clinicalAi.ts';
 import { calculateOfficeOutpatientEm } from './server/emCalculator.ts';
 import type { EmInput } from './server/emCalculator.ts';
 import { analyzeCombinationAndCompanionHints } from './server/combinationRules.ts';
@@ -281,6 +282,9 @@ async function start() {
         return;
       }
 
+      // Optional AI evidence interpretation; local coding and validation remain authoritative.
+      const aiClinicalAnalysis = await analyzeClinicalDocumentWithAi(noteText);
+
       const serviceDate = typeof body.service_date === 'string' ? body.service_date : '2027-01-01';
       const patientRef = typeof body.patient_ref === 'string' && body.patient_ref.trim() ? body.patient_ref.trim() : 'SYN-AUTO';
       const result =
@@ -300,7 +304,7 @@ async function start() {
               sourceType,
               pageCount,
             });
-      res.json({ ...result, extracted_text: noteText });
+      res.json({ ...result, aiClinicalAnalysis, extracted_text: noteText });
     } catch (err) {
       res.status(422).json({
         error: err instanceof Error ? err.message : 'Pipeline execution failed.',

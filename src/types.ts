@@ -258,7 +258,24 @@ export interface PipelineCodeRow {
   hasUseAdditional: boolean;
 }
 
-export interface PipelineResponse {
+export interface AiClinicalFinding {
+  concept: string;
+  normalized_concept: string;
+  status: 'active' | 'historical' | 'negated' | 'uncertain' | 'symptom' | 'intervention' | 'medication' | 'other';
+  attributes: Record<string, string>;
+  evidence: Array<{ page_or_line: string; exact_text: string }>;
+  coding_questions: string[];
+}
+
+export interface AiClinicalAnalysis {
+  provider: 'gemini';
+  model: string;
+  status: 'completed' | 'unconfigured' | 'unavailable' | 'invalid_response';
+  findings: AiClinicalFinding[];
+  limitations: string[];
+}
+
+export interface PipelineResponse {\n  aiClinicalAnalysis?: AiClinicalAnalysis;
   jurisdiction: Jurisdiction;
   serviceDate: string;
   codeSystem: string;

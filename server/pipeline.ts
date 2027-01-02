@@ -1,6 +1,8 @@
 import { extractText } from 'unpdf';
+import { randomUUID } from 'node:crypto';
 import type { Icd10CmIndex, ValidationIssue } from './icdIndex.ts';
 import { extractEvidenceFromText } from './extractor.ts';
+import { resolveSupportedClinicalCodes } from './clinicalRules.ts';
 import type { ExtractedEvidence } from './extractor.ts';
 import { analyzeCombinationAndCompanionHints } from './combinationRules.ts';
 import { calculateOfficeOutpatientEm } from './emCalculator.ts';
@@ -132,9 +134,10 @@ function buildFhirR4Bundle(
   vitals: ExtractedEvidence[],
 ): Record<string, unknown> {
   const patientId = `patient-${patientRef.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  const patientUrn = `urn:uuid:${randomUUID()}`;
   const entries: Array<Record<string, unknown>> = [
     {
-      fullUrl: `urn:uuid:${patientId}`,
+      fullUrl: patientUrn,
       resource: {
         resourceType: 'Patient',
         id: patientId,
@@ -145,7 +148,7 @@ function buildFhirR4Bundle(
 
   for (const row of codes) {
     entries.push({
-      fullUrl: `urn:uuid:condition-${row.sequence}-${row.code}`,
+      fullUrl: `urn:uuid:${randomUUID()}`,
       resource: {
         resourceType: 'Condition',
         id: `condition-${row.sequence}-${row.code.replace(/\./g, '')}`,
@@ -187,7 +190,7 @@ function buildFhirR4Bundle(
           ],
           text: row.title,
         },
-        subject: { reference: `urn:uuid:${patientId}` },
+        subject: { reference: patientUrn },
         recordedDate: serviceDate,
         note: [{ text: `Source: ${row.sourceLocation} · Evidence: "${row.evidenceText}"` }],
       },
@@ -196,20 +199,20 @@ function buildFhirR4Bundle(
 
   medications.slice(0, 20).forEach((med, idx) => {
     entries.push({
-      fullUrl: `urn:uuid:med-${idx + 1}`,
+      fullUrl: `urn:uuid:${randomUUID()}`,
       resource: {
         resourceType: 'MedicationStatement',
         id: `med-${idx + 1}`,
         status: 'active',
         medicationCodeableConcept: { text: med.candidate_text },
-        subject: { reference: `urn:uuid:${patientId}` },
+        subject: { reference: patientUrn },
       },
     });
   });
 
   vitals.slice(0, 20).forEach((vital, idx) => {
     entries.push({
-      fullUrl: `urn:uuid:obs-${idx + 1}`,
+      fullUrl: `urn:uuid:${randomUUID()}`,
       resource: {
         resourceType: 'Observation',
         id: `obs-${idx + 1}`,
@@ -225,7 +228,7 @@ function buildFhirR4Bundle(
           },
         ],
         code: { text: vital.candidate_text },
-        subject: { reference: `urn:uuid:${patientId}` },
+        subject: { reference: patientUrn },
         effectiveDateTime: serviceDate,
       },
     });
@@ -249,6 +252,8 @@ function inferEmEstimate(
   vitals: ExtractedEvidence[],
 ): PipelineResult['emEstimate'] {
   if (codes.length === 0) return null;
+  // This estimator only covers office/outpatient E/M. Do not emit 99202–99215 for a home-health or residence encounter.
+  if (/\b(?:home health|homecare|home care|skilled nursing|start of care|home visit)\b/i.test(noteText)) return null;
 
   const basis: string[] = [];
   const chronicPrefixes = ['E11', 'E10', 'I10', 'I11', 'I12', 'I13', 'I50', 'J44', 'N18', 'I48', 'E03', 'M15', 'M16', 'M17', 'L89'];
@@ -385,6 +390,8 @@ export function runFullCodingPipeline(
   const excludedForSafety: PipelineResult['excludedForSafety'] = [];
   const unmatchedConditions: PipelineResult['unmatchedConditions'] = [];
   const selectedMap = new Map<string, PipelineCodeRow>();
+  const supportedClinicalCodes = resolveSupportedClinicalCodes(index, noteText);
+  const supportedCodeSet = new Set(supportedClinicalCodes.map((item) => item.code));
 
   // Match active non-negated, non-historical, non-uncertain conditions to official FY2027 billable codes
   for (const item of conditions) {
@@ -398,6 +405,23 @@ export function runFullCodingPipeline(
         sourceLocation: item.source_location,
         sourceSnippet: item.source_snippet,
       });
+      continue;
+    }
+
+    const candidate = item.candidate_text.trim().toLowerCase();
+    // Generic wound/ulcer/heart-failure/CKD tokens are not sufficiently specific
+    // when a more precise supported phrase was found elsewhere in the note.
+    if (
+      (candidate === 'wound' || candidate.includes('pressure ulcer')) &&
+      (supportedCodeSet.has('L89.151') || supportedCodeSet.has('L89.152') || supportedCodeSet.has('L89.153') || supportedCodeSet.has('L89.154') || supportedCodeSet.has('L89.150') || supportedCodeSet.has('L89.156'))
+    ) continue;
+    if (candidate === 'heart failure' && supportedCodeSet.has('I50.22')) continue;
+    if (candidate.startsWith('chronic kidney disease stage 3') && [...supportedCodeSet].some((code) => code.startsWith('N18.3'))) continue;
+    if (candidate === 'type 2 diabetes mellitus' && supportedCodeSet.has('E11.65')) continue;
+
+    // A bare "wound" phrase cannot safely select an infectious or anatomical diagnosis.
+    if (candidate === 'wound') {
+      unmatchedConditions.push({ text: item.candidate_text, sourceLocation: item.source_location, suggestions: [] });
       continue;
     }
 
@@ -439,10 +463,35 @@ export function runFullCodingPipeline(
       sourceLocation: item.source_location,
       sourceSnippet: item.source_snippet,
       origin: 'extracted',
-      specificityFlag: /\bunspecified\b/i.test(top.title),
+      specificityFlag: top.code !== 'N18.30' && /\bunspecified\b/i.test(top.title),
       hasExcludes1: (detail?.rules.excludes1.length ?? 0) > 0,
       hasCodeFirst: (detail?.rules.codeFirst.length ?? 0) > 0,
       hasUseAdditional: (detail?.rules.useAdditionalCode.length ?? 0) > 0,
+    });
+  }
+
+  // Add only exact high-specificity concepts whose codes exist in the pinned FY2027 index.
+  for (const supported of supportedClinicalCodes) {
+    if (selectedMap.has(supported.code)) continue;
+    const detail = index.getByCode(supported.code);
+    if (!detail) continue;
+    selectedMap.set(supported.code, {
+      sequence: 0,
+      oasisSlot: '',
+      code: detail.record.code,
+      title: detail.record.longDesc,
+      billable: detail.record.billable,
+      parentCode: detail.record.parentCode,
+      matchMethod: 'supported_clinical_specificity_rule',
+      score: 100,
+      evidenceText: supported.evidenceText,
+      sourceLocation: supported.sourceLocation,
+      sourceSnippet: supported.sourceSnippet,
+      origin: 'extracted',
+      specificityFlag: detail.record.code !== 'N18.30' && /\bunspecified\b/i.test(detail.record.longDesc),
+      hasExcludes1: detail.rules.excludes1.length > 0,
+      hasCodeFirst: detail.rules.codeFirst.length > 0,
+      hasUseAdditional: detail.rules.useAdditionalCode.length > 0,
     });
   }
 
@@ -474,7 +523,7 @@ export function runFullCodingPipeline(
           sourceLocation: hint.kind === 'combination_swap' ? 'ICD-10-CM Guideline' : 'Medication/Therapy',
           sourceSnippet: hint.guideline,
           origin: hint.kind === 'combination_swap' ? 'combination_rule' : 'companion_z_code',
-          specificityFlag: /\bunspecified\b/i.test(hint.suggestedTitle),
+          specificityFlag: hint.suggestedCode !== 'N18.30' && /\bunspecified\b/i.test(hint.suggestedTitle),
           hasExcludes1: (detail?.rules.excludes1.length ?? 0) > 0,
           hasCodeFirst: (detail?.rules.codeFirst.length ?? 0) > 0,
           hasUseAdditional: (detail?.rules.useAdditionalCode.length ?? 0) > 0,
@@ -768,7 +817,7 @@ export function recheckEditedCodeSet(
       sourceLocation: item.sourceLocation ?? 'Manual Coder Edit',
       sourceSnippet: item.sourceSnippet ?? looked.record.longDesc,
       origin: item.origin ?? 'coder_selected',
-      specificityFlag: /\bunspecified\b/i.test(looked.record.longDesc),
+      specificityFlag: looked.record.code !== 'N18.30' && /\bunspecified\b/i.test(looked.record.longDesc),
       hasExcludes1: looked.rules.excludes1.length > 0,
       hasCodeFirst: looked.rules.codeFirst.length > 0,
       hasUseAdditional: looked.rules.useAdditionalCode.length > 0,
