@@ -601,14 +601,6 @@ export function runFullCodingPipeline(
 
   const auditorChecks: AuditorCheckItem[] = [
     {
-      id: 'selected-code-validation',
-      label: 'All submitted codes exist and are billable',
-      status: errors.length > 0 ? 'fail' : 'pass',
-      detail: errors.length > 0
-        ? `${errors.length} validation error(s) found in the submitted selection, including unknown or non-billable codes.`
-        : 'Every submitted code resolved to a valid billable FY2027 reference record.',
-    },
-    {
       id: 'effective-date',
       label: 'FY2027 effective date window',
       status: inFy2027 ? 'pass' : 'fail',
@@ -873,6 +865,15 @@ export function recheckEditedCodeSet(
   }
 
   const auditorChecks: AuditorCheckItem[] = [
+    {
+      id: 'selected-code-validation',
+      label: 'All submitted codes exist and are billable',
+      status: errors.length > 0 ? 'fail' : 'pass',
+      detail: errors.length > 0
+        ? `${errors.length} validation error(s) found in the submitted selection, including unknown or non-billable codes.`
+        : 'Every submitted code resolved to a valid billable FY2027 reference record.',
+    },
+
     {
       id: 'effective-date',
       label: 'FY2027 effective date window',
