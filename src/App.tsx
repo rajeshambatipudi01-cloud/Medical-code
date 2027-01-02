@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Bookmark,
   Calculator,
+  ChevronDown,
   FileSearch,
   Globe,
   History,
@@ -35,20 +36,34 @@ import {
   saveTheme,
 } from './lib/storage.ts';
 
-const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'coder', label: 'Auto-Coder', icon: Stethoscope },
-  { id: 'explorer', label: 'Code Explorer', icon: FileSearch },
-  { id: 'icd11', label: 'WHO ICD-11', icon: Globe },
-  { id: 'batch', label: 'Batch Queue', icon: Layers },
-  { id: 'playbook', label: 'Playbook', icon: Bookmark },
-  { id: 'history', label: 'Shift History', icon: History },
-  { id: 'em', label: 'E/M Reference', icon: Calculator },
-  { id: 'accuracy', label: 'Accuracy Lab', icon: Activity },
+interface NavItem {
+  id: NavSection;
+  label: string;
+  shortLabel: string;
+  description: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const PRIMARY_NAV: NavItem[] = [
+  { id: 'coder', label: 'Auto-Coder', shortLabel: 'Auto-Coder', description: 'Single-chart ICD-10-CM coding', icon: Stethoscope },
+  { id: 'explorer', label: 'Code Explorer', shortLabel: 'Explorer', description: 'Search FY2027 codes & rules', icon: FileSearch },
+  { id: 'icd11', label: 'WHO ICD-11', shortLabel: 'WHO ICD-11', description: 'Embedded ICD-11 coding tool', icon: Globe },
+  { id: 'batch', label: 'Batch Queue', shortLabel: 'Batch', description: 'Process multiple charts', icon: Layers },
 ];
+
+const MORE_NAV: NavItem[] = [
+  { id: 'playbook', label: 'Playbook', shortLabel: 'Playbook', description: 'Saved coding notes & tips', icon: Bookmark },
+  { id: 'history', label: 'Shift History', shortLabel: 'Shift History', description: 'Signed reviews from this browser', icon: History },
+  { id: 'em', label: 'E/M Reference', shortLabel: 'E/M Reference', description: '2023+ AMA MDM & time guide', icon: Calculator },
+  { id: 'accuracy', label: 'Accuracy Lab', shortLabel: 'Accuracy Lab', description: 'Benchmark suite & dataset hashes', icon: Activity },
+];
+
+const ALL_NAV: NavItem[] = [...PRIMARY_NAV, ...MORE_NAV];
 
 export default function App() {
   const [active, setActive] = useState<NavSection>('coder');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(loadInitialTheme);
 
@@ -61,10 +76,30 @@ export default function App() {
   const [reviews, setReviews] = useState<SignedReview[]>(loadSignedReviews);
   const [toast, setToast] = useState<string | null>(null);
 
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
     saveTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [moreMenuOpen]);
 
   const checkSession = async () => {
     if (IS_STATIC_MODE) {
@@ -144,6 +179,12 @@ export default function App() {
     setTimeout(() => setToast(null), 2400);
   };
 
+  const navigate = (section: NavSection) => {
+    setActive(section);
+    setMoreMenuOpen(false);
+    setMobileMenuOpen(false);
+  };
+
   const handleAddPlaybook = (entry: PlaybookEntry) => {
     setPlaybook((prev) => {
       if (prev.some((x) => x.code === entry.code)) {
@@ -191,7 +232,7 @@ export default function App() {
 
   const jumpToExplorer = (query: string) => {
     setExplorerSeed(query);
-    setActive('explorer');
+    navigate('explorer');
   };
 
   if (authChecking || !authStatus) {
@@ -213,141 +254,103 @@ export default function App() {
     );
   }
 
-  const activeLabel = NAV_ITEMS.find((n) => n.id === active)?.label ?? 'Auto-Coder';
+  const activeMoreItem = MORE_NAV.find((n) => n.id === active);
 
   return (
-    <div className="min-h-screen bg-canvas text-ink flex">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-[248px] lg:shrink-0 lg:flex-col border-r border-line bg-surface">
-        <div className="flex h-14 items-center px-5 border-b border-line">
-          <span className="text-[15px] font-semibold tracking-tight text-ink whitespace-nowrap">
+    <div className="min-h-screen bg-canvas text-ink flex flex-col">
+      {/* Three-Zone Horizontal Top Navigation */}
+      <header className="sticky top-0 z-40 h-16 border-b border-line bg-surface/95 backdrop-blur">
+        <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
+          {/* Zone 1: Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => navigate('coder')}
+            className="text-[17px] font-semibold tracking-tight text-ink whitespace-nowrap shrink-0 hover:text-accent transition-colors cursor-pointer"
+          >
             Homecare Coding
-          </span>
-        </div>
+          </button>
 
-        <nav className="flex-1 px-3 py-4 space-y-1" aria-label="Workspace sections">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = active === item.id;
-            return (
+          {/* Zone 2: Clean Single-Line Navigation Links */}
+          <nav className="hidden md:flex items-center gap-6 h-full" aria-label="Primary workspace navigation">
+            {PRIMARY_NAV.map((item) => {
+              const isActive = active === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigate(item.id)}
+                  className={`relative flex h-full items-center text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    isActive ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <span>{item.shortLabel}</span>
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-[2px] bg-accent"
+                    />
+                  )}
+                </button>
+              );
+            })}
+
+            <div className="relative flex h-full items-center" ref={moreMenuRef}>
               <button
-                key={item.id}
                 type="button"
-                onClick={() => setActive(item.id)}
-                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  isActive
-                    ? 'bg-accent-soft text-accent-ink'
-                    : 'text-ink-secondary hover:bg-surface-muted hover:text-ink'
+                onClick={() => setMoreMenuOpen((prev) => !prev)}
+                aria-expanded={moreMenuOpen}
+                aria-haspopup="menu"
+                className={`relative flex h-full items-center gap-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeMoreItem || moreMenuOpen ? 'text-ink' : 'text-ink-muted hover:text-ink'
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
+                <span>{activeMoreItem ? activeMoreItem.shortLabel : 'Tools'}</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform duration-150 ${moreMenuOpen ? 'rotate-180' : ''}`}
+                />
+                {activeMoreItem && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-0 bottom-0 h-[2px] bg-accent"
+                  />
+                )}
               </button>
-            );
-          })}
-        </nav>
 
-        <div className="border-t border-line px-4 py-3 space-y-2">
-          <div className="px-1 text-xs text-ink-muted space-y-0.5">
-            <p className="font-medium text-ink-secondary">CDC {meta?.release ?? 'FY2027'} Reference</p>
-            <p className="tabular-nums">
-              {(meta?.totalRecords ?? 98403).toLocaleString()} codes · {(meta?.codesWithRules ?? 10100).toLocaleString()} rules
-            </p>
-          </div>
-          {IS_STATIC_MODE ? (
-            <p className="px-1 text-[11px] text-ink-muted">Static browser mode</p>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setAccountOpen(true)}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink transition-colors cursor-pointer"
-            >
-              <User className="h-4 w-4 shrink-0" />
-              <span className="truncate">{authStatus.username ?? 'admin'} · Account</span>
-            </button>
-          )}
-        </div>
-      </aside>
-
-      {/* Mobile Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="fixed inset-0 bg-black/40" onClick={() => setMobileMenuOpen(false)} />
-          <aside className="relative z-10 flex w-64 max-w-[80vw] flex-col bg-surface border-r border-line">
-            <div className="flex h-14 items-center justify-between px-4 border-b border-line">
-              <span className="text-[15px] font-semibold text-ink">Homecare Coding</span>
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                aria-label="Close navigation"
-                className="rounded-md p-1.5 text-ink-muted hover:bg-surface-muted cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <nav className="flex-1 px-3 py-4 space-y-1">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const isActive = active === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActive(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium whitespace-nowrap cursor-pointer ${
-                      isActive ? 'bg-accent-soft text-accent-ink' : 'text-ink-secondary hover:bg-surface-muted'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-            <div className="border-t border-line p-3">
-              {IS_STATIC_MODE ? (
-                <p className="px-2 text-xs text-ink-muted">Static browser mode</p>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setAccountOpen(true);
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted cursor-pointer"
+              {moreMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-[calc(100%-6px)] z-50 w-64 rounded-xl border border-line bg-surface p-1.5 shadow-lg"
                 >
-                  <User className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{authStatus.username ?? 'admin'} · Account</span>
-                </button>
+                  {MORE_NAV.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = active === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => navigate(item.id)}
+                        className={`flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-accent-soft text-accent-ink'
+                            : 'text-ink-secondary hover:bg-surface-muted hover:text-ink'
+                        }`}
+                      >
+                        <Icon className="mt-0.5 h-4 w-4 shrink-0" />
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium leading-tight">{item.label}</p>
+                          <p className="mt-0.5 text-xs text-ink-muted leading-snug">{item.description}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
-          </aside>
-        </div>
-      )}
+          </nav>
 
-      {/* Main Column */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-line bg-surface/95 backdrop-blur px-4 lg:px-6">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation"
-              className="lg:hidden rounded-md p-1.5 text-ink-secondary hover:bg-surface-muted cursor-pointer"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-            <div className="flex items-center gap-2 text-sm truncate">
-              <span className="text-ink-muted hidden sm:inline">Workbench</span>
-              <span className="text-line-strong hidden sm:inline" aria-hidden="true">/</span>
-              <span className="font-semibold text-ink truncate">{activeLabel}</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Theme Switch & Primary Action */}
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
@@ -356,55 +359,150 @@ export default function App() {
             >
               {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
             </button>
-            {!(IS_STATIC_MODE && active === 'coder') && (
+
+            {IS_STATIC_MODE ? (
+              active !== 'coder' && (
+                <button
+                  type="button"
+                  onClick={() => navigate('coder')}
+                  className="hidden sm:inline-flex rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  New Chart
+                </button>
+              )
+            ) : (
               <button
                 type="button"
-                onClick={() => (active === 'coder' ? setAccountOpen(true) : setActive('coder'))}
-                className="rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() => (active === 'coder' ? setAccountOpen(true) : navigate('coder'))}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                {active === 'coder' ? 'Account' : 'New Chart'}
+                {active === 'coder' ? (
+                  <>
+                    <User className="h-3.5 w-3.5" />
+                    <span>Account</span>
+                  </>
+                ) : (
+                  <span>New Chart</span>
+                )}
               </button>
             )}
-          </div>
-        </header>
 
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 lg:px-8">
-          {active === 'coder' && (
-            <AutoCoderView
-              meta={meta}
-              onSignOff={handleSignOff}
-              onAddPlaybook={handleAddPlaybook}
-              onJumpToExplorer={jumpToExplorer}
-            />
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={mobileMenuOpen}
+              className="md:hidden inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-surface text-ink-secondary hover:bg-surface-muted cursor-pointer"
+            >
+              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Top-Down Navigation Menu (no left drawer) */}
+        {mobileMenuOpen && (
+          <div className="md:hidden border-b border-line bg-surface px-4 py-3 shadow-lg">
+            <nav className="grid grid-cols-2 gap-1.5" aria-label="Mobile navigation">
+              {ALL_NAV.map((item) => {
+                const Icon = item.icon;
+                const isActive = active === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigate(item.id)}
+                    className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-accent-soft text-accent-ink'
+                        : 'text-ink-secondary hover:bg-surface-muted hover:text-ink'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{item.shortLabel}</span>
+                  </button>
+                );
+              })}
+            </nav>
+            {!IS_STATIC_MODE && (
+              <div className="mt-3 border-t border-line pt-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setAccountOpen(true);
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg border border-line bg-canvas px-3 py-2.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted cursor-pointer"
+                >
+                  <User className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{authStatus.username ?? 'admin'} · Account</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </header>
+
+      {/* Full-Width Workspace Viewport */}
+      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        {active === 'coder' && (
+          <AutoCoderView
+            meta={meta}
+            onSignOff={handleSignOff}
+            onAddPlaybook={handleAddPlaybook}
+            onJumpToExplorer={jumpToExplorer}
+          />
+        )}
+        {active === 'explorer' && (
+          <CodeExplorerView
+            meta={meta}
+            initialQuery={explorerSeed}
+            onAddPlaybook={handleAddPlaybook}
+          />
+        )}
+        {active === 'icd11' && (
+          <Icd11CodingToolView onAddPlaybook={handleAddPlaybook} />
+        )}
+        {active === 'batch' && (
+          <BatchQueueView onSignOffMany={handleSignOffMany} />
+        )}
+        {active === 'playbook' && (
+          <PlaybookView
+            entries={playbook}
+            onAdd={handleAddPlaybook}
+            onRemove={handleRemovePlaybook}
+            onJumpToExplorer={jumpToExplorer}
+          />
+        )}
+        {active === 'history' && (
+          <ShiftHistoryView reviews={reviews} onRemove={handleRemoveReview} />
+        )}
+        {active === 'em' && <EmCalculatorView />}
+        {active === 'accuracy' && <AccuracyLabView meta={meta} />}
+      </main>
+
+      {/* Quiet Reference Footer */}
+      <footer className="mt-auto border-t border-line bg-surface">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-4 text-xs text-ink-muted sm:px-6 lg:px-8">
+          <p className="tabular-nums">
+            CDC {meta?.release ?? 'FY2027'} ICD-10-CM
+            <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
+            {(meta?.totalRecords ?? 98403).toLocaleString()} codes
+            <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
+            {(meta?.codesWithRules ?? 10100).toLocaleString()} official rules
+          </p>
+          {IS_STATIC_MODE ? (
+            <p>Static browser mode</p>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setAccountOpen(true)}
+              className="text-ink-secondary hover:text-ink transition-colors cursor-pointer"
+            >
+              {authStatus.username ?? 'admin'} · Account settings
+            </button>
           )}
-          {active === 'explorer' && (
-            <CodeExplorerView
-              meta={meta}
-              initialQuery={explorerSeed}
-              onAddPlaybook={handleAddPlaybook}
-            />
-          )}
-          {active === 'icd11' && (
-            <Icd11CodingToolView onAddPlaybook={handleAddPlaybook} />
-          )}
-          {active === 'batch' && (
-            <BatchQueueView onSignOffMany={handleSignOffMany} />
-          )}
-          {active === 'playbook' && (
-            <PlaybookView
-              entries={playbook}
-              onAdd={handleAddPlaybook}
-              onRemove={handleRemovePlaybook}
-              onJumpToExplorer={jumpToExplorer}
-            />
-          )}
-          {active === 'history' && (
-            <ShiftHistoryView reviews={reviews} onRemove={handleRemoveReview} />
-          )}
-          {active === 'em' && <EmCalculatorView />}
-          {active === 'accuracy' && <AccuracyLabView meta={meta} />}
-        </main>
-      </div>
+        </div>
+      </footer>
 
       {!IS_STATIC_MODE && accountOpen && (
         <AccountModal

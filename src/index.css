@@ -21,33 +21,33 @@
 
 :root {
   color-scheme: light;
-  --bg-canvas: #f5f7f9;
+  --bg-canvas: #f6f8fa;
   --bg-surface: #ffffff;
-  --bg-surface-muted: #eef2f5;
-  --border-line: #e1e6ec;
-  --border-line-strong: #cbd3dd;
+  --bg-surface-muted: #edf1f5;
+  --border-line: #e2e8f0;
+  --border-line-strong: #cbd5e1;
   --text-ink: #0f172a;
   --text-ink-secondary: #334155;
   --text-ink-muted: #64748b;
   --accent-primary: #0f766e;
   --accent-hover: #0d625b;
-  --accent-soft: #ecf8f6;
+  --accent-soft: #ecfaf7;
   --accent-ink: #0f766e;
 }
 
 .dark {
   color-scheme: dark;
-  --bg-canvas: #0b1118;
-  --bg-surface: #111923;
-  --bg-surface-muted: #17212e;
-  --border-line: #1f2b3a;
-  --border-line-strong: #2d3d52;
+  --bg-canvas: #0a1016;
+  --bg-surface: #101822;
+  --bg-surface-muted: #172230;
+  --border-line: #1e2b3a;
+  --border-line-strong: #2e4056;
   --text-ink: #f1f5f9;
   --text-ink-secondary: #cbd5e1;
-  --text-ink-muted: #8a9ab0;
+  --text-ink-muted: #8ea0b6;
   --accent-primary: #14b8a6;
   --accent-hover: #2dd4bf;
-  --accent-soft: #0e2c2a;
+  --accent-soft: #0c2b29;
   --accent-ink: #5eead4;
 }
 
