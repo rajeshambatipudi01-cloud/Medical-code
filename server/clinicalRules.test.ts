@@ -55,6 +55,6 @@ test('family history does not generate an active patient code', () => {
 });
 
 test('unrelated history on a prior line does not suppress an active CKD diagnosis', () => {
-  const codes = resolveSupportedClinicalCodes(fakeIndex, 'Past medical history: stroke.\\nAssessment: chronic kidney disease stage 3b.').map((item) => item.code);
+  const codes = resolveSupportedClinicalCodes(fakeIndex, 'Past medical history: stroke.\nAssessment: chronic kidney disease stage 3b.').map((item) => item.code);
   assert.deepEqual(codes, ['N18.32']);
 });
