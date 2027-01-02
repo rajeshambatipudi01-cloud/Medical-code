@@ -5,6 +5,7 @@ on:
     branches:
       - feature/termux-native-runtime
       - feature/server-side-coding-gate-hardening
+      - feature/who-icd11-schema-adapter
   pull_request:
     branches:
       - main
