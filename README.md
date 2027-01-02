@@ -80,6 +80,8 @@ npm run dev
 
 Do not set placeholder credentials. Restart the server after changing environment variables.
 
+The WHO Embedded Coding Tool (ECT 1.8) follows the same server-side environment selection: with WHO cloud credentials configured, the browser ECT uses `https://id.who.int` with `apiSecured: true` and obtains short-lived OAuth tokens from the authenticated workbench server. With `WHO_ICD_BASE_URL`, it uses that self-hosted API with `apiSecured: false`. When neither is configured, it falls back to WHO's public developer-test server for non-production exploration only. Client ID and client secret are never exposed to browser code. The ECT selection callback is review-only and does not unlock coding.
+
 WHO reference search and autocode responses are reference assistance only. They do not validate India-specific national, payer, or clinical coding rules. The India national profile remains unvalidated and must not be treated as production-ready coding.
 
 ### Docker Compose (optional)
