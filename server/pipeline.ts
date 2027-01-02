@@ -435,18 +435,14 @@ export function runFullCodingPipeline(
       continue;
     }
 
-    const top = hits[0];
-    // Require reasonable confidence for automatic assignment; otherwise surface for coder review
-    if (top.score < 55) {
-      unmatchedConditions.push({
-        text: item.candidate_text,
-        sourceLocation: item.source_location,
-        suggestions: hits.slice(0, 3).map((h) => ({ code: h.code, title: h.title, score: h.score })),
-      });
-      continue;
-    }
-
-    const existing = selectedMap.get(top.code);
+    // Token similarity is a search aid, not evidence of a clinically correct diagnosis.
+    // Keep every non-reviewed mapping in the coder queue; never auto-assign a code from fuzzy text.
+    unmatchedConditions.push({
+      text: item.candidate_text,
+      sourceLocation: item.source_location,
+      suggestions: hits.slice(0, 5).map((h) => ({ code: h.code, title: h.title, score: h.score })),
+    });
+    continue;
     if (existing) continue;
 
     const detail = index.getByCode(top.code);
