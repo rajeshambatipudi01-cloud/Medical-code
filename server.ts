@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { Icd10CmIndex } from './server/icdIndex.ts';
 import { runFullCodingPipeline } from './server/pipeline.ts';
+import { MAX_BULK_CHARTS, runBulkCodingPipeline, type BulkChartInput } from './server/bulkPipeline.ts';
 import { runBenchmarkSuite } from './server/benchmark.ts';
 import { analyzeClinicalDocumentWithAi } from './server/clinicalAi.ts';
 import { AuthManager } from './server/auth.ts';
@@ -165,6 +166,39 @@ async function startServer() {
       pageCount,
     });
     res.json(result);
+  });
+
+  app.post('/api/code/bulk', auth.requireAuth, (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    if (rawItems.length === 0) {
+      res.status(400).json({ error: 'Provide at least one chart in items[] to run bulk coding.' });
+      return;
+    }
+    if (rawItems.length > MAX_BULK_CHARTS) {
+      res.status(400).json({ error: `Bulk request exceeds maximum of ${MAX_BULK_CHARTS} charts per call.` });
+      return;
+    }
+
+    const jurisdiction = body.jurisdiction === 'IN' ? 'IN' : 'US';
+    const defaultServiceDate =
+      typeof body.serviceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.serviceDate)
+        ? body.serviceDate
+        : new Date().toISOString().slice(0, 10);
+
+    const items: BulkChartInput[] = rawItems.map((entry, idx) => {
+      const obj = typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : {};
+      return {
+        id: typeof obj.id === 'string' ? obj.id : `bulk-${idx + 1}`,
+        patientRef: typeof obj.patientRef === 'string' ? obj.patientRef : `SYN-B${String(idx + 1).padStart(3, '0')}`,
+        noteText: typeof obj.noteText === 'string' ? obj.noteText : '',
+        serviceDate: typeof obj.serviceDate === 'string' ? obj.serviceDate : defaultServiceDate,
+        sourceType: obj.sourceType === 'pdf' || obj.sourceType === 'ocr' ? obj.sourceType : 'text',
+        pageCount: typeof obj.pageCount === 'number' && Number.isFinite(obj.pageCount) ? obj.pageCount : 1,
+      };
+    });
+
+    res.json(runBulkCodingPipeline(icdIndex, items, { jurisdiction, defaultServiceDate }));
   });
 
   app.post('/api/ai/analyze', auth.requireAuth, async (req, res) => {

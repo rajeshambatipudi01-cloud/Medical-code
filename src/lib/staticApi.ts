@@ -1,5 +1,6 @@
 import { Icd10CmIndexCore, type TabularRuleEntry } from '../../server/icdIndexCore.ts';
 import { runFullCodingPipeline } from '../../server/pipeline.ts';
+import { MAX_BULK_CHARTS, runBulkCodingPipeline, type BulkChartInput } from '../../server/bulkPipeline.ts';
 import { runBenchmarkSuite } from '../../server/benchmark.ts';
 import { calculateEmEstimate, type MdmLevel } from '../../server/emCalculator.ts';
 
@@ -174,6 +175,34 @@ export async function handleStaticApi(input: RequestInfo | URL, init: RequestIni
         pageCount: typeof body.pageCount === 'number' && Number.isFinite(body.pageCount) ? Math.max(1, Math.round(body.pageCount)) : 1,
       }),
     );
+  }
+
+  if (pathname === '/api/code/bulk') {
+    const body = parseJsonBody(init);
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    if (rawItems.length === 0) {
+      return jsonResponse({ error: 'Provide at least one chart in items[] to run bulk coding.' }, 400);
+    }
+    if (rawItems.length > MAX_BULK_CHARTS) {
+      return jsonResponse({ error: `Bulk request exceeds maximum of ${MAX_BULK_CHARTS} charts per call.` }, 400);
+    }
+    const jurisdiction = body.jurisdiction === 'IN' ? 'IN' : 'US';
+    const defaultServiceDate =
+      typeof body.serviceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.serviceDate)
+        ? body.serviceDate
+        : new Date().toISOString().slice(0, 10);
+    const items: BulkChartInput[] = rawItems.map((entry, idx) => {
+      const obj = typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : {};
+      return {
+        id: typeof obj.id === 'string' ? obj.id : `bulk-${idx + 1}`,
+        patientRef: typeof obj.patientRef === 'string' ? obj.patientRef : `SYN-B${String(idx + 1).padStart(3, '0')}`,
+        noteText: typeof obj.noteText === 'string' ? obj.noteText : '',
+        serviceDate: typeof obj.serviceDate === 'string' ? obj.serviceDate : defaultServiceDate,
+        sourceType: obj.sourceType === 'pdf' || obj.sourceType === 'ocr' ? obj.sourceType : 'text',
+        pageCount: typeof obj.pageCount === 'number' && Number.isFinite(obj.pageCount) ? obj.pageCount : 1,
+      };
+    });
+    return jsonResponse(runBulkCodingPipeline(index, items, { jurisdiction, defaultServiceDate }));
   }
 
   if (pathname === '/api/search') {

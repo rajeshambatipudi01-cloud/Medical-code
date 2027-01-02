@@ -321,4 +321,61 @@ test('resolveWhoEntityUrl enforces SSRF host and path allow-lists', async () => 
   assert.equal(resolveWhoEntityUrl('https://id.who.int/admin/secret', devConfig), null);
 });
 
+test('runBulkCodingPipeline processes multi-chart batches, isolates errors, and respects India separation', async () => {
+  const { runBulkCodingPipeline } = await import('./bulkPipeline.ts');
+  const usBulk = runBulkCodingPipeline(
+    index,
+    [
+      {
+        id: 'b1',
+        patientRef: 'SYN-B1',
+        noteText: 'Essential hypertension. Type 2 diabetes mellitus with hyperglycemia. Chronic kidney disease stage 3b.',
+      },
+      {
+        id: 'b2',
+        patientRef: 'SYN-B2',
+        noteText: '   ',
+      },
+      {
+        id: 'b3',
+        patientRef: 'SYN-B3',
+        noteText: 'Pressure ulcer of the sacral region, stage 2, without tunneling or signs of infection.',
+      },
+    ],
+    { jurisdiction: 'US', defaultServiceDate: '2026-10-15' },
+  );
+
+  assert.equal(usBulk.summary.total, 3);
+  assert.equal(usBulk.summary.succeeded, 2);
+  assert.equal(usBulk.summary.failed, 1);
+  assert.ok(usBulk.summary.totalCodes >= 3);
+  assert.equal(usBulk.results[1].status, 'error');
+  assert.equal(usBulk.results[0].status, 'done');
+  assert.ok(usBulk.results[0].result?.codes.some((c) => c.code === 'N18.32'));
+
+  const inBulk = runBulkCodingPipeline(
+    index,
+    [{ id: 'in1', patientRef: 'IN-01', noteText: 'Essential hypertension. Type 2 diabetes mellitus.' }],
+    { jurisdiction: 'IN', defaultServiceDate: '2026-10-15' },
+  );
+  assert.equal(inBulk.summary.succeeded, 1);
+  assert.equal(inBulk.summary.totalCodes, 0);
+  assert.equal(inBulk.results[0].result?.auditorStatus, 'india_isolation');
+});
+
+test('parseCsvRows handles quoted commas, escaped quotes, and multi-line clinical notes', async () => {
+  const { parseCsvRows } = await import('../src/lib/exportUtils.ts');
+  const csv = [
+    'patient_ref,service_date,note_text',
+    '"SYN-1","2026-10-15","Line 1, ""quoted""\nLine 2: Hypertension."',
+    'SYN-2,2026-10-16,COPD with acute exacerbation.',
+  ].join('\n');
+  const rows = parseCsvRows(csv);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[1][0], 'SYN-1');
+  assert.equal(rows[1][2], 'Line 1, "quoted"\nLine 2: Hypertension.');
+  assert.equal(rows[2][0], 'SYN-2');
+});
+
+
 

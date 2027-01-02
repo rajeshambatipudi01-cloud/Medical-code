@@ -267,3 +267,27 @@ export interface WhoIcdEntityDetails {
   codingHints: string[];
   browserUrl: string | null;
 }
+
+export interface BulkChartResult {
+  id: string;
+  patientRef: string;
+  status: 'done' | 'error';
+  result?: CodingResponse;
+  error?: string;
+}
+
+export interface BulkCodingSummary {
+  total: number;
+  succeeded: number;
+  failed: number;
+  totalCodes: number;
+  totalQueries: number;
+  totalConflicts: number;
+  elapsedMs: number;
+}
+
+export interface BulkCodingResponse {
+  jurisdiction: 'US' | 'IN';
+  results: BulkChartResult[];
+  summary: BulkCodingSummary;
+}
