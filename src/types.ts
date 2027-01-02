@@ -275,7 +275,8 @@ export interface AiClinicalAnalysis {
   limitations: string[];
 }
 
-export interface PipelineResponse {\n  aiClinicalAnalysis?: AiClinicalAnalysis;
+export interface PipelineResponse {
+  aiClinicalAnalysis?: AiClinicalAnalysis;
   jurisdiction: Jurisdiction;
   serviceDate: string;
   codeSystem: string;
