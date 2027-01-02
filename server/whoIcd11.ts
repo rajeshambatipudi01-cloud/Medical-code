@@ -156,17 +156,25 @@ export async function fetchWhoAccessToken(): Promise<string> {
   const body = new URLSearchParams({
     grant_type: 'client_credentials',
     scope: 'icdapi_access',
-    client_id: clientId,
-    client_secret: clientSecret,
   });
+  const basicAuth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
 
-  const resp = await fetch(WHO_TOKEN_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: body.toString(),
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  let resp: Response;
+  try {
+    resp = await fetch(WHO_TOKEN_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${basicAuth}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: body.toString(),
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
 
   if (!resp.ok) {
     let detail = `WHO token endpoint responded with HTTP ${resp.status}.`;

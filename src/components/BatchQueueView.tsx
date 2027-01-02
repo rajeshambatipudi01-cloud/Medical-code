@@ -105,11 +105,11 @@ export function BatchQueueView({ onSignOffMany }: BatchQueueViewProps) {
             sourceType: it.sourceType,
           }),
         });
-        const data = await resp.json();
+        const data = (await resp.json().catch(() => ({}))) as CodingResponse & { error?: string };
         if (!resp.ok) {
-          updated[i] = { ...it, status: 'error', error: data?.error ?? 'Failed' };
+          updated[i] = { ...it, status: 'error', error: data?.error ?? `Request failed (HTTP ${resp.status})` };
         } else {
-          updated[i] = { ...it, status: 'done', result: data as CodingResponse };
+          updated[i] = { ...it, status: 'done', result: data };
         }
       } catch {
         updated[i] = { ...it, status: 'error', error: 'Network error' };
@@ -180,11 +180,17 @@ export function BatchQueueView({ onSignOffMany }: BatchQueueViewProps) {
                 jurisdiction === j ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
               }`}
             >
-              {j === 'US' ? 'United States' : 'India'}
+              {j === 'US' ? 'US · ICD-10-CM FY2027' : 'India · ICD-11 (Isolated)'}
             </button>
           ))}
         </div>
       </div>
+
+      {jurisdiction === 'IN' && (
+        <div className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+          Batch ICD-10-CM coding is paused for India so US codes never mix with WHO ICD-11 MMS. Use the <strong>WHO ICD-11</strong> tab for interactive MMS lookup (national profile validation required).
+        </div>
+      )}
 
       {/* Bulk Input */}
       <section className="rounded-xl border border-line bg-surface p-4 space-y-3">
@@ -246,7 +252,7 @@ export function BatchQueueView({ onSignOffMany }: BatchQueueViewProps) {
             <button
               type="button"
               onClick={() => void runBatch()}
-              disabled={running || items.length === 0}
+              disabled={running || items.length === 0 || jurisdiction === 'IN'}
               className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Play className="h-3.5 w-3.5" />

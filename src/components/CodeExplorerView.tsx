@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookmarkPlus, Check, Copy, Search } from 'lucide-react';
+import { BookmarkPlus, Check, Copy, Search, X } from 'lucide-react';
 import type { AppMeta, EffectiveTabularRules, IcdRecord, PlaybookEntry } from '../types.ts';
 import { authFetch } from '../lib/authFetch.ts';
 
@@ -25,15 +25,37 @@ export function CodeExplorerView({ meta, initialQuery = '', onAddPlaybook }: Cod
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<CodeDetail | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const inspectCode = async (code: string) => {
+    try {
+      const resp = await authFetch(`/api/code/${encodeURIComponent(code)}`);
+      if (!resp.ok) {
+        const data = (await resp.json().catch(() => ({}))) as { error?: string };
+        setError(data.error ?? `Unable to load details for ${code}.`);
+        return;
+      }
+      const data = await resp.json();
+      setSelected(data as CodeDetail);
+      setError(null);
+    } catch {
+      setError(`Network error while loading details for ${code}.`);
+    }
+  };
 
   useEffect(() => {
-    if (initialQuery) setQuery(initialQuery);
+    if (!initialQuery) return;
+    setQuery(initialQuery);
+    if (/^[A-Za-z]\d{2}(?:\.[A-Za-z0-9]{1,4})?$/.test(initialQuery.trim())) {
+      void inspectCode(initialQuery.trim().toUpperCase());
+    }
   }, [initialQuery]);
 
   useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       setLoading(true);
+      setError(null);
       try {
         const params = new URLSearchParams({
           q: query,
@@ -42,11 +64,17 @@ export function CodeExplorerView({ meta, initialQuery = '', onAddPlaybook }: Cod
           limit: '80',
         });
         const resp = await authFetch(`/api/search?${params.toString()}`, { signal: controller.signal });
-        if (!resp.ok) return;
+        if (!resp.ok) {
+          const data = (await resp.json().catch(() => ({}))) as { error?: string };
+          setError(data.error ?? 'Unable to search the FY2027 ICD-10-CM index.');
+          return;
+        }
         const data = await resp.json();
         setResults((data.results ?? []) as IcdRecord[]);
-      } catch {
-        // ignore abort
+      } catch (err) {
+        if ((err as { name?: string })?.name !== 'AbortError') {
+          setError(err instanceof Error ? err.message : 'Unable to reach the FY2027 ICD-10-CM index.');
+        }
       } finally {
         setLoading(false);
       }
@@ -56,17 +84,6 @@ export function CodeExplorerView({ meta, initialQuery = '', onAddPlaybook }: Cod
       controller.abort();
     };
   }, [query, chapter, billableOnly]);
-
-  const inspectCode = async (code: string) => {
-    try {
-      const resp = await authFetch(`/api/code/${encodeURIComponent(code)}`);
-      if (!resp.ok) return;
-      const data = await resp.json();
-      setSelected(data as CodeDetail);
-    } catch {
-      // ignore
-    }
-  };
 
   const handleCopy = async (code: string) => {
     try {
@@ -100,8 +117,18 @@ export function CodeExplorerView({ meta, initialQuery = '', onAddPlaybook }: Cod
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search by code (L89.152) or clinical phrase (diabetic polyneuropathy)..."
-            className="w-full rounded-lg border border-line bg-surface pl-9 pr-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
+            className="w-full rounded-lg border border-line bg-surface pl-9 pr-9 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
           />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-ink-muted hover:text-ink cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
 
         <select
@@ -128,6 +155,12 @@ export function CodeExplorerView({ meta, initialQuery = '', onAddPlaybook }: Cod
           Billable only
         </label>
       </div>
+
+      {error && (
+        <div className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 px-4 py-3 text-sm text-red-800 dark:text-red-200">
+          {error}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* Table */}

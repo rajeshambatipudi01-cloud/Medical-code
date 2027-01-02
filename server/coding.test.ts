@@ -202,3 +202,89 @@ test('WHO ICD-11 config validates base URLs and selects test vs OAuth mode safel
     if (prevRelease !== undefined) process.env.WHO_ICD_RELEASE = prevRelease; else delete process.env.WHO_ICD_RELEASE;
   }
 });
+
+test('WHO OAuth token exchange uses HTTP Basic authorization and form-encoded grant/scope', async () => {
+  const { fetchWhoAccessToken } = await import('./whoIcd11.ts');
+  const prevId = process.env.WHO_ICD_CLIENT_ID;
+  const prevSecret = process.env.WHO_ICD_CLIENT_SECRET;
+  const prevFetch = globalThis.fetch;
+
+  let capturedUrl = '';
+  let capturedAuth = '';
+  let capturedBody = '';
+
+  process.env.WHO_ICD_CLIENT_ID = 'test-client-id-basic';
+  process.env.WHO_ICD_CLIENT_SECRET = 'test-client-secret-basic';
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    capturedUrl = String(input);
+    const headers = new Headers(init?.headers);
+    capturedAuth = headers.get('Authorization') ?? '';
+    capturedBody = String(init?.body ?? '');
+    return new Response(JSON.stringify({ access_token: 'mock-who-token', expires_in: 3600 }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const token = await fetchWhoAccessToken();
+    assert.equal(token, 'mock-who-token');
+    assert.equal(capturedUrl, 'https://icdaccessmanagement.who.int/connect/token');
+    const expectedBasic = Buffer.from('test-client-id-basic:test-client-secret-basic').toString('base64');
+    assert.equal(capturedAuth, `Basic ${expectedBasic}`);
+    assert.equal(capturedBody, 'grant_type=client_credentials&scope=icdapi_access');
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevId !== undefined) process.env.WHO_ICD_CLIENT_ID = prevId; else delete process.env.WHO_ICD_CLIENT_ID;
+    if (prevSecret !== undefined) process.env.WHO_ICD_CLIENT_SECRET = prevSecret; else delete process.env.WHO_ICD_CLIENT_SECRET;
+  }
+});
+
+test('WHO ICD JSON-LD schema adapter parses compact and full URI keys safely', async () => {
+  const { isCodeBearingWhoEntity, parseWhoIcdConcept } = await import('./whoIcdSchema.ts');
+  const concept = parseWhoIcdConcept({
+    '@context': {
+      code: 'http://id.who.int/icd/schema/code',
+      title: 'http://www.w3.org/2004/02/skos/core#prefLabel',
+      definition: 'http://www.w3.org/2004/02/skos/core#definition',
+      parent: 'http://www.w3.org/2004/02/skos/core#broaderTransitive',
+      child: 'http://www.w3.org/2004/02/skos/core#narrowerTransitive',
+      releaseId: 'http://id.who.int/icd/schema/releaseId',
+      releaseDate: 'http://id.who.int/icd/schema/releaseDate',
+      classKind: 'http://id.who.int/icd/schema/classKind',
+      synonym: 'http://www.w3.org/2004/02/skos/core#altLabel',
+      codingNote: 'http://id.who.int/icd/schema/codingNote',
+    },
+    '@id': 'http://id.who.int/icd/release/11/2026-01/mms/BA00',
+    code: 'BA00',
+    title: { '@value': 'Example condition', '@language': 'en' },
+    definition: 'A synthetic fixture definition.',
+    parent: ['http://id.who.int/icd/release/11/2026-01/mms/BA0Z'],
+    child: [{ '@id': 'http://id.who.int/icd/release/11/2026-01/mms/BA001' }],
+    releaseId: '2026-01',
+    releaseDate: '2026-01-01',
+    classKind: 'category',
+    synonym: ['Example synonym'],
+    codingNote: ['Synthetic coding note'],
+  });
+  assert.equal(concept.entityUri, 'http://id.who.int/icd/release/11/2026-01/mms/BA00');
+  assert.equal(concept.code, 'BA00');
+  assert.equal(concept.title, 'Example condition');
+  assert.deepEqual(concept.parents, ['http://id.who.int/icd/release/11/2026-01/mms/BA0Z']);
+  assert.deepEqual(concept.children, ['http://id.who.int/icd/release/11/2026-01/mms/BA001']);
+  assert.equal(isCodeBearingWhoEntity(concept), true);
+
+  const chapter = parseWhoIcdConcept({
+    '@id': 'http://id.who.int/icd/release/11/2026-01/mms/chapter01',
+    'http://www.w3.org/2004/02/skos/core#prefLabel': [{ '@value': 'Chapter one' }],
+    'http://www.w3.org/2004/02/skos/core#broaderTransitive': [],
+    'http://id.who.int/icd/schema/classKind': 'chapter',
+  });
+  assert.equal(chapter.title, 'Chapter one');
+  assert.equal(chapter.classKind, 'chapter');
+  assert.equal(chapter.code, null);
+  assert.equal(isCodeBearingWhoEntity(chapter), false);
+
+  assert.throws(() => parseWhoIcdConcept(null), /must be a JSON object/);
+});
+

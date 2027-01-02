@@ -3,7 +3,7 @@ name: Medical-code quality checks
 on:
   push:
     branches:
-      - feature/termux-native-runtime
+      - main
   pull_request:
     branches:
       - main

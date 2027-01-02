@@ -23,6 +23,13 @@ interface SelectedIcd11Item {
 }
 
 const RELEASES = ['2026-01', '2025-01'];
+const QUICK_SEARCHES = [
+  'type 2 diabetes mellitus',
+  'pressure ulcer',
+  'essential hypertension',
+  'chronic kidney disease',
+  'heart failure',
+];
 const LANGUAGES = [
   { code: 'en', label: 'English' },
   { code: 'es', label: 'Español' },
@@ -179,6 +186,20 @@ export function Icd11CodingToolView({
     }
   }, [language, ino]);
 
+  const handleRunSearch = (query?: string) => {
+    const term = (query ?? inputRef.current?.value ?? '').trim();
+    if (!term) {
+      inputRef.current?.focus();
+      return;
+    }
+    if (inputRef.current) inputRef.current.value = term;
+    try {
+      ECT.Handler.search(ino, term);
+    } catch {
+      // ignore if widget is still initializing
+    }
+  };
+
   const handleClearSearch = () => {
     try {
       ECT.Handler.clear(ino);
@@ -330,18 +351,22 @@ export function Icd11CodingToolView({
       )}
 
       {config?.mode === 'developer_test' && (
-        <div className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
-          Using WHO’s public developer test server (no client credentials required). For production access on <span className="font-mono">id.who.int</span>, register at{' '}
+        <p className="text-xs text-ink-muted">
+          Connected to WHO’s public developer test server (no credentials needed for testing).
+          <span className="mx-1.5 text-line-strong" aria-hidden="true">·</span>
+          For production <span className="font-mono">id.who.int</span>, add{' '}
+          <span className="font-mono">WHO_ICD_CLIENT_ID</span> / <span className="font-mono">WHO_ICD_CLIENT_SECRET</span> in{' '}
+          <strong>Settings → Secrets</strong> (keys at{' '}
           <a
-            href="https://icd.who.int/icdapi"
+            href="https://icd.who.int/icdapi/Account/Login"
             target="_blank"
             rel="noopener noreferrer"
-            className="underline font-medium hover:opacity-80"
+            className="underline hover:text-ink"
           >
             icd.who.int/icdapi
-          </a>{' '}
-          → <strong>View API access key</strong>, then add <span className="font-mono">WHO_ICD_CLIENT_ID</span> and <span className="font-mono">WHO_ICD_CLIENT_SECRET</span> in <strong>Settings → Secrets</strong>.
-        </div>
+          </a>
+          ).
+        </p>
       )}
 
       {config?.warning && (
@@ -359,7 +384,13 @@ export function Icd11CodingToolView({
       <div className={embedded ? 'space-y-4' : 'grid grid-cols-1 xl:grid-cols-12 gap-5 items-start'}>
         {/* Left: Official WHO Embedded Coding Tool */}
         <section className={`${embedded ? '' : 'xl:col-span-8 '}rounded-xl border border-line bg-surface p-4 space-y-3`}>
-          <div className="flex items-center gap-2">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleRunSearch();
+            }}
+            className="flex items-center gap-2"
+          >
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
               <input
@@ -368,9 +399,15 @@ export function Icd11CodingToolView({
                 className="ctw-input w-full rounded-lg border border-line bg-canvas pl-9 pr-3 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
                 autoComplete="off"
                 data-ctw-ino={ino}
-                placeholder="Search WHO ICD-11 (e.g., type 2 diabetes mellitus, pressure ulcer, hypertension)..."
+                placeholder="Search WHO ICD-11 (e.g., type 2 diabetes mellitus, pressure ulcer)..."
               />
             </div>
+            <button
+              type="submit"
+              className="rounded-lg bg-accent px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Search
+            </button>
             <button
               type="button"
               onClick={handleClearSearch}
@@ -379,6 +416,20 @@ export function Icd11CodingToolView({
               <X className="h-3.5 w-3.5" />
               Clear
             </button>
+          </form>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-ink-muted mr-0.5">Quick lookup:</span>
+            {QUICK_SEARCHES.map((term) => (
+              <button
+                key={term}
+                type="button"
+                onClick={() => handleRunSearch(term)}
+                className="rounded-md px-2 py-1 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {term}
+              </button>
+            ))}
           </div>
 
           {!ectReady && !loadError && (

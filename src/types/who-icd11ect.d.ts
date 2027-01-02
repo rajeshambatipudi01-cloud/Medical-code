@@ -39,6 +39,7 @@ declare module '@whoicd/icd11ect' {
   export const Handler: {
     configure: (settings: EctSettings, callbacks?: EctCallbacks) => void;
     bind: (iNo: string | number) => void;
+    search: (iNo: string | number, query: string) => void;
     clear: (iNo: string | number) => void;
     changeMinorVersion: (iNo: string | number, minorVersion: string) => void;
     changeLanguage: (iNo: string | number, language: string) => void;

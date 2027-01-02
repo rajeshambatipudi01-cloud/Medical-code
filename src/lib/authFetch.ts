@@ -30,7 +30,8 @@ export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}
     headers,
   });
 
-  if (resp.status === 401 && unauthorizedHandler) {
+  const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  if (resp.status === 401 && unauthorizedHandler && !urlStr.includes('/api/auth/login')) {
     unauthorizedHandler();
   }
   return resp;

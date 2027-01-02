@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { LogOut, X } from 'lucide-react';
 import type { AuthStatus } from '../types.ts';
 import { authFetch } from '../lib/authFetch.ts';
@@ -17,6 +17,14 @@ export function AccountModal({ authStatus, onClose, onSignedOut }: AccountModalP
   const [saving, setSaving] = useState(false);
 
   const minLen = authStatus.minPasswordLength || 12;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();

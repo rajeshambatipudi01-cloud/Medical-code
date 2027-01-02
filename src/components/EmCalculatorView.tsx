@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Calculator } from 'lucide-react';
 import type { EmResult, MdmLevel } from '../types.ts';
 import { authFetch } from '../lib/authFetch.ts';
@@ -18,29 +18,53 @@ export function EmCalculatorView() {
   const [minutes, setMinutes] = useState('');
   const [result, setResult] = useState<EmResult | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleCalculate = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const runEstimate = async (opts: {
+    patientType: 'new' | 'established';
+    problems: MdmLevel;
+    data: MdmLevel;
+    risk: MdmLevel;
+    minutes: string;
+  }) => {
     setLoading(true);
+    setError(null);
     try {
-      const parsedMin = minutes.trim() ? Number(minutes) : undefined;
+      const parsedMin = opts.minutes.trim() !== '' ? Number(opts.minutes) : undefined;
       const resp = await authFetch('/api/em', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          patientType,
-          problems,
-          data,
-          risk,
-          totalMinutes: parsedMin && Number.isFinite(parsedMin) ? parsedMin : undefined,
+          patientType: opts.patientType,
+          problems: opts.problems,
+          data: opts.data,
+          risk: opts.risk,
+          totalMinutes:
+            parsedMin !== undefined && Number.isFinite(parsedMin) && parsedMin >= 0
+              ? parsedMin
+              : undefined,
         }),
       });
-      if (resp.ok) {
-        setResult((await resp.json()) as EmResult);
+      const body = (await resp.json().catch(() => ({}))) as EmResult & { error?: string };
+      if (!resp.ok) {
+        setError(body.error ?? 'Unable to calculate E/M code.');
+        return;
       }
+      setResult(body);
+    } catch {
+      setError('Network error while calculating E/M code.');
     } finally {
       setLoading(false);
     }
+  };
+
+  useEffect(() => {
+    void runEstimate({ patientType: 'established', problems: 'moderate', data: 'low', risk: 'moderate', minutes: '' });
+  }, []);
+
+  const handleCalculate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runEstimate({ patientType, problems, data, risk, minutes });
   };
 
   return (
@@ -120,6 +144,10 @@ export function EmCalculatorView() {
               className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-sm text-ink tabular-nums focus:border-accent"
             />
           </label>
+
+          {error && (
+            <p className="text-xs text-red-700 dark:text-red-400">{error}</p>
+          )}
 
           <button
             type="submit"
