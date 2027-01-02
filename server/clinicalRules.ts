@@ -26,9 +26,14 @@ export function resolveSupportedClinicalCodes(
       code: detail.record.code,
       evidenceText: phrase,
       sourceSnippet: line.trim().slice(0, 320),
-      sourceLocation: (line.match(/^\[(Page \d+)/)?.[1] ?? `Line ${lineNo + 1}`),
+      sourceLocation: (line.match(/^\[Page \d+/)?.[0] ?? `Line ${lineNo + 1}`),
     });
   };
+
+  // PDF extraction can split a diagnosis across adjacent lines (e.g. "stage 3" / "b.").
+  // Normalize whitespace once, then retain a source-line check to avoid unrelated history.
+  const normalizedNote = noteText.replace(/\s+/g, ' ');
+  const ckd = normalizedNote.match(/\bchronic kidney disease\s+stage\s+3\s*([ab])?\b/i);
 
   lines.forEach((line, lineNo) => {
     const clean = line.replace(/^\[Page \d+(?: · OCR)?\]\s*/i, '').trim();
@@ -45,11 +50,7 @@ export function resolveSupportedClinicalCodes(
     if (/\bchronic systolic(?: \(congestive\))? heart failure\b/i.test(clean)) {
       add('I50.22', 'chronic systolic heart failure', clean, lineNo);
     }
-    // Match CKD stage on its source line; do not let unrelated note history
-    // suppress or contaminate the diagnosis context.
-    const normalizedNote = noteText.replace(/\\s+/g, ' ');
-    const ckd = normalizedNote.match(/\\bchronic kidney disease\\s+stage\\s+3\\s*([ab])?\\b/i);
-    if (ckd && /\\bchronic kidney disease\\b/i.test(clean)) {
+    if (ckd && /\bchronic kidney disease\b/i.test(clean)) {
       const stageCode = ckd[1]?.toLowerCase() === 'a' ? 'N18.31' : ckd[1]?.toLowerCase() === 'b' ? 'N18.32' : 'N18.30';
       add(stageCode, ckd[0], clean, lineNo);
     }
