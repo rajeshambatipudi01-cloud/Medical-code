@@ -25,12 +25,14 @@ import { SAMPLE_NOTES } from '../lib/sampleNotes.ts';
 import { extractTextFromFile } from '../lib/fileExtract.ts';
 import { downloadTextFile, escapeCsvCell } from '../lib/exportUtils.ts';
 import { authFetch } from '../lib/authFetch.ts';
+import { Icd11CodingToolView } from './Icd11CodingToolView.tsx';
 
 interface AutoCoderViewProps {
   meta: AppMeta | null;
   onSignOff: (review: SignedReview) => void;
   onAddPlaybook: (entry: PlaybookEntry) => void;
   onJumpToExplorer: (query: string) => void;
+  onOpenIcd11?: () => void;
 }
 
 type ResultTab = 'diagnoses' | 'queries' | 'rules' | 'excluded' | 'ai';
@@ -47,6 +49,7 @@ export function AutoCoderView({
   onSignOff,
   onAddPlaybook,
   onJumpToExplorer,
+  onOpenIcd11,
 }: AutoCoderViewProps) {
   const [noteText, setNoteText] = useState(SAMPLE_NOTES[0].text);
   const [patientRef, setPatientRef] = useState(SAMPLE_NOTES[0].patientRef);
@@ -219,38 +222,56 @@ export function AutoCoderView({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-ink">Clinical Note Auto-Coder</h1>
-          <p className="mt-1 text-sm text-ink-muted">
-            Deterministic CDC {meta?.release ?? 'FY2027'} verification
-            <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
-            {(meta?.billableRecords ?? 74879).toLocaleString()} billable codes
-            <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
-            Synthetic charts only
-          </p>
+          {jurisdiction === 'US' ? (
+            <p className="mt-1 text-sm text-ink-muted">
+              US: CDC {meta?.release ?? 'FY2027'} ICD-10-CM
+              <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
+              {(meta?.billableRecords ?? 74879).toLocaleString()} billable codes
+              <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
+              Synthetic charts only
+            </p>
+          ) : (
+            <p className="mt-1 text-sm text-ink-muted">
+              India: WHO ICD-11 MMS
+              <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
+              Separate from US ICD-10-CM
+              <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
+              National profile validation required
+            </p>
+          )}
         </div>
 
         {/* Interactive Jurisdiction Segmented Control */}
-        <div className="flex items-center gap-1 rounded-lg bg-surface-muted p-1 border border-line" role="group" aria-label="Jurisdiction">
+        <div className="flex items-center gap-1 rounded-lg bg-surface-muted p-1 border border-line" role="group" aria-label="Coding system jurisdiction">
           <button
             type="button"
-            onClick={() => setJurisdiction('US')}
+            onClick={() => {
+              setJurisdiction('US');
+              setError(null);
+              if (result?.jurisdiction === 'IN') setResult(null);
+            }}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               jurisdiction === 'US'
                 ? 'bg-surface text-ink shadow-xs'
                 : 'text-ink-muted hover:text-ink'
             }`}
           >
-            United States (ICD-10-CM)
+            US · ICD-10-CM {meta?.release ?? 'FY2027'}
           </button>
           <button
             type="button"
-            onClick={() => setJurisdiction('IN')}
+            onClick={() => {
+              setJurisdiction('IN');
+              setError(null);
+              setSignedBanner(null);
+            }}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               jurisdiction === 'IN'
                 ? 'bg-surface text-ink shadow-xs'
                 : 'text-ink-muted hover:text-ink'
             }`}
           >
-            India (ICD-11 Isolated)
+            India · WHO ICD-11 MMS
           </button>
         </div>
       </div>
@@ -379,32 +400,46 @@ export function AutoCoderView({
                 {sourceType.toUpperCase()} · {pageCount} pg
               </span>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void runAiVerification()}
-                  disabled={loadingAi || !noteText.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  {loadingAi ? 'Verifying...' : 'Verify with AI'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void runCoding()}
-                  disabled={loadingCode || !noteText.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  {loadingCode ? 'Analyzing...' : 'Generate Codes'}
-                </button>
+                {jurisdiction === 'US' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void runAiVerification()}
+                      disabled={loadingAi || !noteText.trim()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {loadingAi ? 'Verifying...' : 'Verify with AI'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void runCoding()}
+                      disabled={loadingCode || !noteText.trim()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      {loadingCode ? 'Analyzing...' : 'Generate Codes'}
+                    </button>
+                  </>
+                ) : (
+                  <span className="text-xs text-ink-muted">
+                    US FY2027 rules paused · Search WHO ICD-11 MMS on the right
+                  </span>
+                )}
               </div>
             </div>
           </div>
         </section>
 
-        {/* Right Pane: Verified Coding Worksheet */}
+        {/* Right Pane: Separate US ICD-10-CM FY2027 vs India WHO ICD-11 MMS */}
         <section className="xl:col-span-7 space-y-4">
-          {!result && !loadingCode && !loadingAi && !aiResult ? (
+          {jurisdiction === 'IN' ? (
+            <Icd11CodingToolView
+              embedded
+              onAddPlaybook={onAddPlaybook}
+              onExpandFull={onOpenIcd11}
+            />
+          ) : !result && !loadingCode && !loadingAi && !aiResult ? (
             <div className="rounded-xl border border-line bg-surface px-6 py-14 text-center">
               <FileText className="mx-auto h-8 w-8 text-ink-muted" />
               <h2 className="mt-3 text-base font-semibold text-ink">Ready to verify your note</h2>

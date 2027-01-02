@@ -450,6 +450,7 @@ export default function App() {
             onSignOff={handleSignOff}
             onAddPlaybook={handleAddPlaybook}
             onJumpToExplorer={jumpToExplorer}
+            onOpenIcd11={() => navigate('icd11')}
           />
         )}
         {active === 'explorer' && (

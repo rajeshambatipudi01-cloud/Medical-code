@@ -8,6 +8,8 @@ import { downloadTextFile, escapeCsvCell } from '../lib/exportUtils.ts';
 
 interface Icd11CodingToolViewProps {
   onAddPlaybook: (entry: PlaybookEntry) => void;
+  embedded?: boolean;
+  onExpandFull?: () => void;
 }
 
 interface SelectedIcd11Item {
@@ -20,7 +22,6 @@ interface SelectedIcd11Item {
   selectedAt: string;
 }
 
-const INO = '1';
 const RELEASES = ['2026-01', '2025-01'];
 const LANGUAGES = [
   { code: 'en', label: 'English' },
@@ -33,7 +34,12 @@ const LANGUAGES = [
   { code: 'ru', label: 'Русский' },
 ];
 
-export function Icd11CodingToolView({ onAddPlaybook }: Icd11CodingToolViewProps) {
+export function Icd11CodingToolView({
+  onAddPlaybook,
+  embedded = false,
+  onExpandFull,
+}: Icd11CodingToolViewProps) {
+  const ino = embedded ? '2' : '1';
   const [config, setConfig] = useState<WhoClientConfig | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [releaseId, setReleaseId] = useState('2026-01');
@@ -145,37 +151,37 @@ export function Icd11CodingToolView({ onAddPlaybook }: Icd11CodingToolViewProps)
         },
         callbacks,
       );
-      ECT.Handler.bind(INO);
+      ECT.Handler.bind(ino);
       boundRef.current = true;
       setEctReady(true);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to initialize WHO Embedded Coding Tool.');
     }
-  }, [config, postcoordination]);
+  }, [config, postcoordination, ino]);
 
   useEffect(() => {
     if (!boundRef.current || appliedReleaseRef.current === releaseId) return;
     appliedReleaseRef.current = releaseId;
     try {
-      ECT.Handler.changeMinorVersion(INO, releaseId);
+      ECT.Handler.changeMinorVersion(ino, releaseId);
     } catch {
       // ignore runtime update error if widget is resetting
     }
-  }, [releaseId]);
+  }, [releaseId, ino]);
 
   useEffect(() => {
     if (!boundRef.current || appliedLanguageRef.current === language) return;
     appliedLanguageRef.current = language;
     try {
-      ECT.Handler.changeLanguage(INO, language);
+      ECT.Handler.changeLanguage(ino, language);
     } catch {
       // ignore runtime update error if widget is resetting
     }
-  }, [language]);
+  }, [language, ino]);
 
   const handleClearSearch = () => {
     try {
-      ECT.Handler.clear(INO);
+      ECT.Handler.clear(ino);
     } catch {
       // ignore
     }
@@ -212,57 +218,116 @@ export function Icd11CodingToolView({ onAddPlaybook }: Icd11CodingToolViewProps)
         : 'WHO developer test server';
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-ink">WHO ICD-11 Embedded Coding Tool</h1>
-          <p className="mt-1 text-sm text-ink-muted">
-            Official <span className="font-mono">@whoicd/icd11ect</span> v1.8 search and post-coordination tool
-            <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
-            Release {releaseId} MMS
-            {config && (
-              <>
-                <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
-                <span>{modeLabel}</span>
-              </>
-            )}
+    <div className={embedded ? 'space-y-4' : 'space-y-5'}>
+      {embedded ? (
+        <div className="rounded-xl border border-line bg-surface p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-ink">WHO ICD-11 MMS Coding Tool (India Workspace)</h2>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Separate from US FY2027 ICD-10-CM
+                <span className="mx-1.5 text-line-strong" aria-hidden="true">·</span>
+                Release {releaseId} MMS
+                {config && (
+                  <>
+                    <span className="mx-1.5 text-line-strong" aria-hidden="true">·</span>
+                    <span>{modeLabel}</span>
+                  </>
+                )}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={releaseId}
+                onChange={(e) => setReleaseId(e.target.value)}
+                aria-label="ICD-11 release version"
+                className="rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs font-medium text-ink focus:border-accent"
+              >
+                {RELEASES.map((r) => (
+                  <option key={r} value={r}>{r}</option>
+                ))}
+              </select>
+              <select
+                value={language}
+                onChange={(e) => setLanguage(e.target.value)}
+                aria-label="ICD-11 language"
+                className="rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs font-medium text-ink focus:border-accent"
+              >
+                {LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>{l.label}</option>
+                ))}
+              </select>
+              {onExpandFull && (
+                <button
+                  type="button"
+                  onClick={onExpandFull}
+                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Full view
+                  <ExternalLink className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
+          <p className="text-xs text-amber-800 dark:text-amber-300">
+            India national profile validation is still required before submitting ICD-11 MMS codes in production.
           </p>
         </div>
+      ) : (
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-4">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-ink">WHO ICD-11 Embedded Coding Tool</h1>
+            <p className="mt-1 text-sm text-ink-muted">
+              India MMS coding system (separate from US FY2027 ICD-10-CM)
+              <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
+              Release {releaseId} MMS
+              {config && (
+                <>
+                  <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
+                  <span>{modeLabel}</span>
+                </>
+              )}
+            </p>
+            <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+              National profile validation is still required before production submission.
+            </p>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={releaseId}
-            onChange={(e) => setReleaseId(e.target.value)}
-            aria-label="ICD-11 release version"
-            className="rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink focus:border-accent"
-          >
-            {RELEASES.map((r) => (
-              <option key={r} value={r}>Release {r}</option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={releaseId}
+              onChange={(e) => setReleaseId(e.target.value)}
+              aria-label="ICD-11 release version"
+              className="rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink focus:border-accent"
+            >
+              {RELEASES.map((r) => (
+                <option key={r} value={r}>Release {r}</option>
+              ))}
+            </select>
 
-          <select
-            value={language}
-            onChange={(e) => setLanguage(e.target.value)}
-            aria-label="ICD-11 language"
-            className="rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink focus:border-accent"
-          >
-            {LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code}>{l.label}</option>
-            ))}
-          </select>
+            <select
+              value={language}
+              onChange={(e) => setLanguage(e.target.value)}
+              aria-label="ICD-11 language"
+              className="rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink focus:border-accent"
+            >
+              {LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code}>{l.label}</option>
+              ))}
+            </select>
 
-          <label className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink-secondary cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={postcoordination}
-              onChange={(e) => setPostcoordination(e.target.checked)}
-              className="accent-[var(--accent-primary)]"
-            />
-            Post-coordination
-          </label>
+            <label className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink-secondary cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={postcoordination}
+                onChange={(e) => setPostcoordination(e.target.checked)}
+                className="accent-[var(--accent-primary)]"
+              />
+              Post-coordination
+            </label>
+          </div>
         </div>
-      </div>
+      )}
 
       {config?.mode === 'developer_test' && (
         <div className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
@@ -291,9 +356,9 @@ export function Icd11CodingToolView({ onAddPlaybook }: Icd11CodingToolViewProps)
         </div>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+      <div className={embedded ? 'space-y-4' : 'grid grid-cols-1 xl:grid-cols-12 gap-5 items-start'}>
         {/* Left: Official WHO Embedded Coding Tool */}
-        <section className="xl:col-span-8 rounded-xl border border-line bg-surface p-4 space-y-3">
+        <section className={`${embedded ? '' : 'xl:col-span-8 '}rounded-xl border border-line bg-surface p-4 space-y-3`}>
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
@@ -302,7 +367,7 @@ export function Icd11CodingToolView({ onAddPlaybook }: Icd11CodingToolViewProps)
                 type="text"
                 className="ctw-input w-full rounded-lg border border-line bg-canvas pl-9 pr-3 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
                 autoComplete="off"
-                data-ctw-ino={INO}
+                data-ctw-ino={ino}
                 placeholder="Search WHO ICD-11 (e.g., type 2 diabetes mellitus, pressure ulcer, hypertension)..."
               />
             </div>
@@ -322,13 +387,13 @@ export function Icd11CodingToolView({ onAddPlaybook }: Icd11CodingToolViewProps)
 
           {/* WHO Embedded Coding Tool results container (kept in light surface for official WHO widget contrast) */}
           <div
-            className="ctw-window rounded-lg border border-line bg-white text-slate-900 min-h-[420px] overflow-auto"
-            data-ctw-ino={INO}
+            className={`ctw-window rounded-lg border border-line bg-white text-slate-900 overflow-auto ${embedded ? 'min-h-[340px]' : 'min-h-[420px]'}`}
+            data-ctw-ino={ino}
           />
         </section>
 
         {/* Right: Selected ICD-11 Entities */}
-        <aside className="xl:col-span-4 rounded-xl border border-line bg-surface">
+        <aside className={`${embedded ? '' : 'xl:col-span-4 '}rounded-xl border border-line bg-surface`}>
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <span className="text-sm font-semibold text-ink tabular-nums">Selected ICD-11 ({selected.length})</span>
             <div className="flex items-center gap-1.5">
