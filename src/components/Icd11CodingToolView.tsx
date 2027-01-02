@@ -21,7 +21,7 @@ interface SelectedIcd11Item {
 }
 
 const INO = '1';
-const RELEASES = ['2026-01', '2025-01', '2024-01'];
+const RELEASES = ['2026-01', '2025-01'];
 const LANGUAGES = [
   { code: 'en', label: 'English' },
   { code: 'es', label: 'Español' },
@@ -44,7 +44,10 @@ export function Icd11CodingToolView({ onAddPlaybook }: Icd11CodingToolViewProps)
   const [ectReady, setEctReady] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const initializedKeyRef = useRef<string | null>(null);
+  const configuredKeyRef = useRef<string | null>(null);
+  const boundRef = useRef(false);
+  const appliedReleaseRef = useRef<string | null>(null);
+  const appliedLanguageRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -69,17 +72,67 @@ export function Icd11CodingToolView({ onAddPlaybook }: Icd11CodingToolViewProps)
 
   useEffect(() => {
     if (!config) return;
-    const key = `${config.apiServerUrl}|${config.apiSecured}|${releaseId}|${language}|${postcoordination}`;
-    if (initializedKeyRef.current === key) return;
-    initializedKeyRef.current = key;
+    // Only re-configure & bind when endpoint, auth mode, or post-coordination changes.
+    // Release and language updates use ECT 1.8 runtime methods below.
+    const key = `${config.apiServerUrl}|${config.apiSecured}|${postcoordination}`;
+    if (configuredKeyRef.current === key && boundRef.current) return;
+    configuredKeyRef.current = key;
+    appliedReleaseRef.current = releaseId;
+    appliedLanguageRef.current = language;
+    setLoadError(null);
 
     try {
+      const callbacks: ECT.EctCallbacks = {
+        selectedEntityFunction: (entity: {
+          code?: string;
+          title?: string;
+          bestMatchText?: string;
+          selectedText?: string;
+          linearizationUri?: string;
+          foundationUri?: string;
+          uri?: string;
+        }) => {
+          const code = String(entity.code ?? '').trim();
+          const title = String(entity.title ?? entity.bestMatchText ?? entity.selectedText ?? '').trim();
+          if (!code && !title) return;
+          const item: SelectedIcd11Item = {
+            id: `icd11-${code || Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+            code: code || 'Post-coord',
+            title: title || 'Selected ICD-11 entity',
+            linearizationUri: String(entity.linearizationUri ?? entity.uri ?? ''),
+            foundationUri: String(entity.foundationUri ?? ''),
+            selectedText: String(entity.selectedText ?? entity.bestMatchText ?? ''),
+            selectedAt: new Date().toISOString(),
+          };
+          setSelected((prev) => {
+            if (item.code !== 'Post-coord' && prev.some((p) => p.code === item.code && p.title === item.title)) {
+              return prev;
+            }
+            return [item, ...prev];
+          });
+        },
+      };
+
+      if (config.apiSecured) {
+        callbacks.getNewTokenFunction = async () => {
+          try {
+            const resp = await authFetch('/api/who/token');
+            if (!resp.ok) return null;
+            const data = (await resp.json()) as { token?: string };
+            return data.token ?? null;
+          } catch {
+            return null;
+          }
+        };
+      }
+
       ECT.Handler.configure(
         {
           apiServerUrl: config.apiServerUrl,
           apiSecured: config.apiSecured,
-          icdMinorVersion: releaseId,
-          icdLinearization: config.linearization || 'mms',
+          autoBind: false,
+          source: config.linearization || 'mms',
+          minorVersion: releaseId,
           language,
           popupMode: false,
           includePostcoordination: postcoordination,
@@ -89,54 +142,35 @@ export function Icd11CodingToolView({ onAddPlaybook }: Icd11CodingToolViewProps)
           height: '520px',
           enableKeyboardShortcuts: true,
         },
-        {
-          getNewTokenFunction: async () => {
-            if (!config.apiSecured) return null;
-            try {
-              const resp = await authFetch('/api/who/token');
-              if (!resp.ok) return null;
-              const data = (await resp.json()) as { token?: string };
-              return data.token ?? null;
-            } catch {
-              return null;
-            }
-          },
-          selectedEntityFunction: (entity: {
-            code?: string;
-            title?: string;
-            bestMatchText?: string;
-            selectedText?: string;
-            linearizationUri?: string;
-            foundationUri?: string;
-            uri?: string;
-          }) => {
-            const code = String(entity.code ?? '').trim();
-            const title = String(entity.title ?? entity.bestMatchText ?? entity.selectedText ?? '').trim();
-            if (!code && !title) return;
-            const item: SelectedIcd11Item = {
-              id: `icd11-${code || Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
-              code: code || 'Post-coord',
-              title: title || 'Selected ICD-11 entity',
-              linearizationUri: String(entity.linearizationUri ?? entity.uri ?? ''),
-              foundationUri: String(entity.foundationUri ?? ''),
-              selectedText: String(entity.selectedText ?? entity.bestMatchText ?? ''),
-              selectedAt: new Date().toISOString(),
-            };
-            setSelected((prev) => {
-              if (item.code !== 'Post-coord' && prev.some((p) => p.code === item.code && p.title === item.title)) {
-                return prev;
-              }
-              return [item, ...prev];
-            });
-          },
-        },
+        callbacks,
       );
       ECT.Handler.bind(INO);
+      boundRef.current = true;
       setEctReady(true);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to initialize WHO Embedded Coding Tool.');
     }
-  }, [config, releaseId, language, postcoordination]);
+  }, [config, postcoordination]);
+
+  useEffect(() => {
+    if (!boundRef.current || appliedReleaseRef.current === releaseId) return;
+    appliedReleaseRef.current = releaseId;
+    try {
+      ECT.Handler.changeMinorVersion(INO, releaseId);
+    } catch {
+      // ignore runtime update error if widget is resetting
+    }
+  }, [releaseId]);
+
+  useEffect(() => {
+    if (!boundRef.current || appliedLanguageRef.current === language) return;
+    appliedLanguageRef.current = language;
+    try {
+      ECT.Handler.changeLanguage(INO, language);
+    } catch {
+      // ignore runtime update error if widget is resetting
+    }
+  }, [language]);
 
   const handleClearSearch = () => {
     try {
@@ -231,7 +265,16 @@ export function Icd11CodingToolView({ onAddPlaybook }: Icd11CodingToolViewProps)
 
       {config?.mode === 'developer_test' && (
         <div className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
-          Using WHO’s public developer test server for non-production exploration. For production cloud access, add <span className="font-mono">WHO_ICD_CLIENT_ID</span> and <span className="font-mono">WHO_ICD_CLIENT_SECRET</span> in <strong>Settings → Secrets</strong> (or point <span className="font-mono">WHO_ICD_BASE_URL</span> to a local ICD-API container).
+          Using WHO’s public developer test server (no client credentials required). For production access on <span className="font-mono">id.who.int</span>, register at{' '}
+          <a
+            href="https://icd.who.int/icdapi"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline font-medium hover:opacity-80"
+          >
+            icd.who.int/icdapi
+          </a>{' '}
+          → <strong>View API access key</strong>, then add <span className="font-mono">WHO_ICD_CLIENT_ID</span> and <span className="font-mono">WHO_ICD_CLIENT_SECRET</span> in <strong>Settings → Secrets</strong>.
         </div>
       )}
 

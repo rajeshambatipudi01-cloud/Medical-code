@@ -14,6 +14,9 @@ declare module '@whoicd/icd11ect' {
   export interface EctSettings {
     apiServerUrl: string;
     apiSecured?: boolean;
+    autoBind?: boolean;
+    source?: string;
+    minorVersion?: string;
     icdMinorVersion?: string;
     icdLinearization?: string;
     language?: string;
@@ -37,6 +40,9 @@ declare module '@whoicd/icd11ect' {
     configure: (settings: EctSettings, callbacks?: EctCallbacks) => void;
     bind: (iNo: string | number) => void;
     clear: (iNo: string | number) => void;
+    changeMinorVersion: (iNo: string | number, minorVersion: string) => void;
+    changeLanguage: (iNo: string | number, language: string) => void;
+    changeSource: (iNo: string | number, source: string) => void;
     overwriteSettings: (iNo: string | number, settings: Partial<EctSettings>) => void;
   };
 }

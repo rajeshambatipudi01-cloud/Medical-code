@@ -43,8 +43,14 @@ export function isWhoOauthConfigured(): boolean {
   return Boolean(process.env.WHO_ICD_CLIENT_ID?.trim() && process.env.WHO_ICD_CLIENT_SECRET?.trim());
 }
 
+function getReleaseId(): string {
+  const raw = process.env.WHO_ICD_RELEASE?.trim();
+  return raw && /^\d{4}-\d{2}$/.test(raw) ? raw : DEFAULT_RELEASE_ID;
+}
+
 export function getWhoClientConfig(): WhoClientConfig {
   const oauthConfigured = isWhoOauthConfigured();
+  const releaseId = getReleaseId();
   const customRaw = process.env.WHO_ICD_BASE_URL?.trim() ?? '';
   const validatedCustom = customRaw ? validateWhoBaseUrl(customRaw) : null;
 
@@ -53,7 +59,7 @@ export function getWhoClientConfig(): WhoClientConfig {
       apiServerUrl: oauthConfigured ? DEFAULT_PROD_BASE : DEFAULT_DEV_TEST_BASE,
       apiSecured: oauthConfigured,
       mode: oauthConfigured ? 'production_oauth' : 'developer_test',
-      releaseId: DEFAULT_RELEASE_ID,
+      releaseId,
       linearization: DEFAULT_LINEARIZATION,
       oauthConfigured,
       warning: 'WHO_ICD_BASE_URL was ignored because it was not a valid http/https URL.',
@@ -66,7 +72,7 @@ export function getWhoClientConfig(): WhoClientConfig {
       apiServerUrl: validatedCustom,
       apiSecured: isOfficialWhoCloud && oauthConfigured,
       mode: isOfficialWhoCloud && oauthConfigured ? 'production_oauth' : 'custom_container',
-      releaseId: DEFAULT_RELEASE_ID,
+      releaseId,
       linearization: DEFAULT_LINEARIZATION,
       oauthConfigured,
     };
@@ -77,7 +83,7 @@ export function getWhoClientConfig(): WhoClientConfig {
       apiServerUrl: DEFAULT_PROD_BASE,
       apiSecured: true,
       mode: 'production_oauth',
-      releaseId: DEFAULT_RELEASE_ID,
+      releaseId,
       linearization: DEFAULT_LINEARIZATION,
       oauthConfigured: true,
     };
@@ -87,7 +93,7 @@ export function getWhoClientConfig(): WhoClientConfig {
     apiServerUrl: DEFAULT_DEV_TEST_BASE,
     apiSecured: false,
     mode: 'developer_test',
-    releaseId: DEFAULT_RELEASE_ID,
+    releaseId,
     linearization: DEFAULT_LINEARIZATION,
     oauthConfigured: false,
   };

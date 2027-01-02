@@ -26,10 +26,14 @@ services:
     environment:
       NODE_ENV: "production"
       PORT: "3000"
-      WHO_ICD_BASE_URL: "http://who-icd-api:80"
+      # Browser runs @whoicd/icd11ect directly, so this must be reachable from the browser
+      WHO_ICD_BASE_URL: "${WHO_ICD_BASE_URL:-http://localhost:8080}"
       WHO_ICD_RELEASE: "${WHO_ICD_RELEASE:-2026-01}"
+      WHO_ICD_CLIENT_ID: "${WHO_ICD_CLIENT_ID:-}"
+      WHO_ICD_CLIENT_SECRET: "${WHO_ICD_CLIENT_SECRET:-}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
       ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
-      ADMIN_PASSCODE: "${ADMIN_PASSCODE:-}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
     ports:
       - "3000:3000"
     restart: unless-stopped
