@@ -10,7 +10,7 @@ test('client request cannot enable coding or bypass server safety gates', () => 
     includeHeaders: true,
     indiaProfileValidated: true,
     allowUnreviewed: true,
-  } as never);
+  });
 
   assert.equal(gates.codingEnabled, false);
   assert.equal(gates.enforceEffectiveDate, true);
