@@ -2,6 +2,7 @@ import { authFetch } from '../lib/authFetch';
 import { useEffect, useState } from 'react';
 import { Search, ChevronRight, Globe2, Copy, Check, Activity } from 'lucide-react';
 import type { IcdDetailResult, IcdSearchResult, ManifestResponse } from '../types';
+import { WhoEctPanel } from './WhoEctPanel';
 
 interface CodeBrowserViewProps {
   manifest: ManifestResponse | null;
@@ -267,6 +268,8 @@ export function CodeBrowserView({ manifest }: CodeBrowserViewProps) {
           </button>
         </div>
       </div>
+
+      {system === 'IN' && <WhoEctPanel />}
 
       {system === 'IN' && (
         <section className="hc-kpi hc-kpi-violet p-5 space-y-3">
