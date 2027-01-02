@@ -15,6 +15,9 @@ import {
   X,
   Plus,
   MessageSquare,
+  Loader2,
+  UserCheck,
+  XCircle,
 } from 'lucide-react';
 import type {
   AiChatMessage,
@@ -26,6 +29,7 @@ import type {
   ManualCodeValidationResult,
   PlaybookEntry,
   SignedReview,
+  WorkflowRunResponse,
 } from '../types.ts';
 import { SAMPLE_NOTES } from '../lib/sampleNotes.ts';
 import { extractTextFromFile } from '../lib/fileExtract.ts';
@@ -33,6 +37,12 @@ import { downloadTextFile, escapeCsvCell } from '../lib/exportUtils.ts';
 import { authFetch } from '../lib/authFetch.ts';
 import { Icd11CodingToolView } from './Icd11CodingToolView.tsx';
 import { AiReviewPanel, type AiPanelMode } from './AiReviewPanel.tsx';
+import { WorkflowPipelineBar } from './WorkflowPipelineBar.tsx';
+import {
+  computeWorkflowInputKey,
+  evaluateApprovalPolicy,
+  evaluateClientAuditor,
+} from '../../server/auditor.ts';
 
 interface AutoCoderViewProps {
   meta: AppMeta | null;
@@ -88,6 +98,15 @@ export function AutoCoderView({
   const [chatMessages, setChatMessages] = useState<AiChatMessage[]>([]);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [workflowRunId, setWorkflowRunId] = useState<string | null>(null);
+  const [caseHash, setCaseHash] = useState<string | null>(null);
+  const [verifiedInputKey, setVerifiedInputKey] = useState<string | null>(null);
+  const [signedReceipt, setSignedReceipt] = useState<SignedReview | null>(null);
+  const [approvalOpen, setApprovalOpen] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('');
+  const [reviewerNotes, setReviewerNotes] = useState('');
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const [submittingApproval, setSubmittingApproval] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -128,7 +147,16 @@ export function AutoCoderView({
         setError(data?.error ?? 'Unable to process clinical note.');
         return;
       }
+      const keyForRun = computeWorkflowInputKey({ noteText: textToCode, jurisdiction, serviceDate });
       setResult(data as CodingResponse);
+      setWorkflowRunId(null);
+      setCaseHash(null);
+      setVerifiedInputKey(keyForRun);
+      setSignedReceipt(null);
+      setApprovalOpen(false);
+      setApprovalError(null);
+      setOverrideReason('');
+      setReviewerNotes('');
       setAiResult(null);
       setChatMessages([]);
       setChatError(null);
@@ -198,44 +226,64 @@ export function AutoCoderView({
     }
   };
 
-  const runAiVerification = async () => {
+  /**
+   * Executes the unified server workflow (Stages 1 → 2 → 3):
+   *   Local deterministic FY2027 coding → Candidate-level Gemini verification → Fail-closed Client Auditor.
+   * Binds the verification to a server-stored workflowRunId & SHA-256 caseHash required for Stage 4 approval.
+   */
+  const runAiVerification = async (openAiTab = true) => {
     if (!noteText.trim()) {
-      setError('Enter clinical note text before running AI evidence verification.');
+      setError('Enter clinical note text before running the review workflow.');
       return;
     }
+    const keyForRun = computeWorkflowInputKey({ noteText, jurisdiction, serviceDate });
     setError(null);
+    setApprovalError(null);
+    setSignedBanner(null);
     setLoadingAi(true);
-    setAiPanelMode('audit');
-    setActiveTab('ai');
+    if (openAiTab) {
+      setAiPanelMode('audit');
+      setActiveTab('ai');
+    }
     try {
-      const localCodes = (result?.codes ?? []).map((c) => ({
-        code: c.code,
-        description: c.description,
-        role: c.role,
-        method: c.method,
-        verbatimQuote: c.verbatimQuote,
-        rationale: c.rationale,
-      }));
-      const localDescriptions = localCodes.map((c) => `${c.code} ${c.description}`);
-      const resp = await authFetch('/api/ai/analyze', {
+      const resp = await authFetch('/api/workflow/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           noteText,
           jurisdiction,
-          localDescriptions,
-          localCodes,
-          tabularIssues: result?.tabularValidationIssues ?? [],
+          serviceDate,
+          patientRef: patientRef.trim() || 'SYN-CHART',
+          sourceType,
+          pageCount,
         }),
       });
-      const data = await resp.json();
+      const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        setError(data?.error ?? 'AI verification failed.');
+        setError(data?.error ?? 'Review workflow failed.');
         return;
       }
-      setAiResult(data as AiClinicalAnalysis);
+      const wf = data as WorkflowRunResponse;
+      setResult(wf.coding);
+      setAiResult(wf.aiAnalysis);
+      setWorkflowRunId(wf.workflowRunId);
+      setCaseHash(wf.caseHash);
+      setVerifiedInputKey(keyForRun);
+      setSignedReceipt(null);
+      setApprovalOpen(false);
+      setOverrideReason('');
+      setExpandedCode(wf.coding.codes[0]?.code ?? null);
+      if (!openAiTab) {
+        const needsAttention =
+          wf.aiAnalysis.status !== 'completed' ||
+          (wf.aiAnalysis.candidateCoverage?.missingCodes.length ?? 0) > 0 ||
+          (wf.aiAnalysis.candidateCoverage?.unsupportedCount ?? 0) > 0 ||
+          (wf.aiAnalysis.issues?.length ?? 0) > 0;
+        setActiveTab(needsAttention ? 'ai' : 'diagnoses');
+        if (needsAttention) setAiPanelMode('audit');
+      }
     } catch {
-      setError('Network error while running AI evidence verification.');
+      setError('Network error while running the full verification workflow.');
     } finally {
       setLoadingAi(false);
     }
@@ -346,29 +394,95 @@ export function AutoCoderView({
     downloadTextFile(`${patientRef || 'chart'}-fhir-r4.json`, JSON.stringify(result.fhirBundle, null, 2), 'application/json');
   };
 
-  const handleSignOff = () => {
+  const submitHumanDecision = async (decision: 'approve' | 'approve_with_override' | 'reject') => {
     if (!result) return;
-    const review: SignedReview = {
-      id: `rev-${Date.now()}`,
-      patientRef: patientRef.trim() || 'SYN-CHART',
-      serviceDate: result.serviceDate,
-      jurisdiction: result.jurisdiction,
-      primaryCode: result.pdgmAnalysis.primaryCode,
-      clinicalGroup: result.pdgmAnalysis.clinicalGroup,
-      codeCount: result.codes.length,
-      queryCount: result.clinicianQueries.length,
-      codes: result.codes,
-      signedAt: new Date().toISOString(),
-      noteExcerpt: noteText.trim().slice(0, 180),
-    };
-    onSignOff(review);
-    setSignedBanner(`Saved ${review.patientRef} to Shift History (${review.codeCount} codes).`);
+    setApprovalError(null);
+    setSubmittingApproval(true);
+    try {
+      const resp = await authFetch('/api/workflow/approve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workflowRunId,
+          noteText,
+          jurisdiction,
+          serviceDate,
+          patientRef: patientRef.trim() || 'SYN-CHART',
+          sourceType,
+          pageCount,
+          decision,
+          overrideReason: overrideReason.trim() || undefined,
+          reviewerNotes: reviewerNotes.trim() || undefined,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setApprovalError(data?.error ?? 'Unable to record approval decision.');
+        return;
+      }
+      const approval = data.approval as SignedReview;
+      setSignedReceipt(approval);
+      setApprovalOpen(false);
+      setOverrideReason('');
+      setReviewerNotes('');
+      onSignOff(approval);
+      const label =
+        approval.outcome === 'approved'
+          ? 'Approved cleanly'
+          : approval.outcome === 'rejected'
+            ? 'Rejected / returned for documentation'
+            : 'Approved with documented override';
+      setSignedBanner(`${label}: ${approval.patientRef} (${approval.codeCount} codes · saved to server audit trail).`);
+    } catch {
+      setApprovalError('Network error while recording approval decision.');
+    } finally {
+      setSubmittingApproval(false);
+    }
   };
 
   const uncoveredAiCount = useMemo(() => {
     if (!aiResult) return 0;
     return aiResult.findings.filter((f) => f.status === 'active' && f.coveredByLocal === false).length;
   }, [aiResult]);
+
+  const currentInputKey = useMemo(
+    () => computeWorkflowInputKey({ noteText, jurisdiction, serviceDate }),
+    [noteText, jurisdiction, serviceDate],
+  );
+
+  const isStale = Boolean(result && verifiedInputKey && currentInputKey !== verifiedInputKey);
+
+  const clientAudit = useMemo(() => {
+    if (!result) return null;
+    if (isStale) {
+      return evaluateClientAuditor({
+        jurisdiction: result.jurisdiction,
+        codes: result.codes,
+        tabularValidationIssues: result.tabularValidationIssues ?? [],
+        clinicianQueryCount: result.clinicianQueries.length,
+        questionableEncounterWarning: result.pdgmAnalysis.questionableEncounterWarning,
+        aiResult: null,
+      });
+    }
+    return evaluateClientAuditor({
+      jurisdiction: result.jurisdiction,
+      codes: result.codes,
+      tabularValidationIssues: result.tabularValidationIssues ?? [],
+      clinicianQueryCount: result.clinicianQueries.length,
+      questionableEncounterWarning: result.pdgmAnalysis.questionableEncounterWarning,
+      aiResult,
+    });
+  }, [result, aiResult, isStale]);
+
+  const approvalPolicy = useMemo(() => {
+    if (!result || !clientAudit) return null;
+    return evaluateApprovalPolicy({
+      jurisdiction: result.jurisdiction,
+      codes: result.codes,
+      tabularValidationIssues: result.tabularValidationIssues ?? [],
+      clientAudit,
+    });
+  }, [result, clientAudit]);
 
   const combinationCount = useMemo(() => {
     if (!result) return 0;
@@ -744,12 +858,12 @@ export function AutoCoderView({
                   <>
                     <button
                       type="button"
-                      onClick={() => void runAiVerification()}
-                      disabled={loadingAi || !noteText.trim()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      onClick={() => void runCoding()}
+                      disabled={loadingCode || loadingAi || !noteText.trim()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      {loadingAi ? 'Auditing...' : 'AI Audit'}
+                      <FileText className="h-3.5 w-3.5" />
+                      {loadingCode ? 'Coding...' : 'Codes Only'}
                     </button>
                     <button
                       type="button"
@@ -758,19 +872,19 @@ export function AutoCoderView({
                         setActiveTab('ai');
                       }}
                       disabled={!noteText.trim()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <MessageSquare className="h-3.5 w-3.5" />
                       Chat
                     </button>
                     <button
                       type="button"
-                      onClick={() => void runCoding()}
-                      disabled={loadingCode || !noteText.trim()}
+                      onClick={() => void runAiVerification(false)}
+                      disabled={loadingAi || loadingCode || !noteText.trim()}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <FileText className="h-3.5 w-3.5" />
-                      {loadingCode ? 'Analyzing...' : 'Generate Codes'}
+                      {loadingAi ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                      {loadingAi ? 'Verifying...' : 'Run Full Review'}
                     </button>
                   </>
                 ) : (
@@ -794,17 +908,27 @@ export function AutoCoderView({
           ) : !result && !loadingCode && !loadingAi && !aiResult && chatMessages.length === 0 && activeTab !== 'ai' ? (
             <div className="rounded-xl border border-line bg-surface px-6 py-14 text-center">
               <FileText className="mx-auto h-8 w-8 text-ink-muted" />
-              <h2 className="mt-3 text-base font-semibold text-ink">Ready to verify your note</h2>
+              <h2 className="mt-3 text-base font-semibold text-ink">Run the connected coding workflow</h2>
               <p className="mx-auto mt-1.5 max-w-md text-sm text-ink-muted">
-                Choose a synthetic sample or upload a PDF/image on the left, then select <span className="font-medium text-ink">Generate Codes</span> to run deterministic FY2027 validation, PDGM sequencing, and query checks.
+                Choose a synthetic sample or upload a PDF/image on the left, then select <span className="font-medium text-ink">Run Full Review</span> to run FY2027 coding, 1:1 Gemini verification, and the fail-closed Client Auditor before human approval.
               </p>
-              <button
-                type="button"
-                onClick={() => void runCoding()}
-                className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Generate Codes for Current Note
-              </button>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => void runCoding()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-4 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Codes Only (Fast)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void runAiVerification(false)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Run Full Review
+                </button>
+              </div>
             </div>
           ) : loadingCode ? (
             <div className="rounded-xl border border-line bg-surface p-5 space-y-3">
@@ -815,6 +939,24 @@ export function AutoCoderView({
             </div>
           ) : (
             <>
+              {/* Connected 4-Stage Workflow Strip */}
+              <WorkflowPipelineBar
+                loadingCode={loadingCode}
+                loadingWorkflow={loadingAi}
+                result={result}
+                aiResult={aiResult}
+                clientAudit={clientAudit}
+                approvalPolicy={approvalPolicy}
+                signedReceipt={signedReceipt}
+                isStale={isStale}
+                caseHashShort={caseHash ? caseHash.slice(0, 10) : null}
+                onRunFullReview={() => void runAiVerification(false)}
+                onOpenApproval={() => {
+                  setApprovalError(null);
+                  setApprovalOpen(true);
+                }}
+              />
+
               {/* PDGM & Audit Summary Row (flat hairline stats, zero nested cards) */}
               {result && (
                 <div className="rounded-xl border border-line bg-surface">
@@ -854,12 +996,26 @@ export function AutoCoderView({
                       <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
                       <span className="tabular-nums">{result.excludedForSafety.length} trap{result.excludedForSafety.length === 1 ? '' : 's'} excluded</span>
                       <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
-                      <span className={result.auditorStatus === 'ready' ? 'text-emerald-700 dark:text-emerald-400 font-medium' : result.auditorStatus === 'review_queries' ? 'text-amber-700 dark:text-amber-400 font-medium' : 'text-ink-muted'}>
-                        {result.auditorStatus === 'ready'
-                          ? 'Ready for sign-off'
-                          : result.auditorStatus === 'review_queries'
-                            ? 'Queries recommended'
-                            : 'India isolation active'}
+                      <span
+                        className={
+                          clientAudit?.status === 'ready'
+                            ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                            : clientAudit?.status === 'blocked'
+                              ? 'text-red-700 dark:text-red-400 font-medium'
+                              : clientAudit?.status === 'review_queries' || clientAudit?.status === 'pending_ai_verification'
+                                ? 'text-amber-700 dark:text-amber-400 font-medium'
+                                : 'text-ink-muted'
+                        }
+                      >
+                        {clientAudit?.status === 'ready'
+                          ? 'Verified — ready for sign-off'
+                          : clientAudit?.status === 'blocked'
+                            ? 'Blocked — fail-closed'
+                            : clientAudit?.status === 'pending_ai_verification'
+                              ? 'Pending AI verification'
+                              : clientAudit?.status === 'review_queries'
+                                ? 'Review required'
+                                : 'India isolation active'}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -891,14 +1047,145 @@ export function AutoCoderView({
                       </button>
                       <button
                         type="button"
-                        onClick={handleSignOff}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-ink px-3 py-1.5 text-xs font-medium text-surface hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+                        onClick={() => {
+                          setApprovalError(null);
+                          setApprovalOpen((prev) => !prev);
+                        }}
+                        disabled={isStale || loadingAi || loadingCode || clientAudit?.status === 'india_isolation'}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-opacity whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                          approvalPolicy?.canApproveCleanly && !isStale
+                            ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+                            : 'bg-ink text-surface hover:opacity-90'
+                        }`}
                       >
                         <ShieldCheck className="h-3.5 w-3.5" />
-                        Sign Off Chart
+                        {isStale
+                          ? 'Re-verify First'
+                          : approvalPolicy?.mode === 'clean_allowed'
+                            ? 'Approve Chart'
+                            : approvalPolicy?.mode === 'hard_blocked'
+                              ? 'Approval Locked'
+                              : 'Review / Approve'}
                       </button>
                     </div>
                   </div>
+                  {clientAudit && clientAudit.reasons.length > 0 && clientAudit.status !== 'india_isolation' && (
+                    <div
+                      className={`border-t border-line px-4 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                        clientAudit.status === 'blocked'
+                          ? 'bg-red-50/70 dark:bg-red-950/30 text-red-800 dark:text-red-200'
+                          : 'bg-amber-50/60 dark:bg-amber-950/25 text-amber-800 dark:text-amber-200'
+                      }`}
+                    >
+                      <span>{clientAudit.reasons.join(' · ')}</span>
+                      {clientAudit.status === 'pending_ai_verification' && (
+                        <button
+                          type="button"
+                          onClick={() => void runAiVerification(false)}
+                          disabled={loadingAi}
+                          className="font-semibold underline underline-offset-2 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Run Full Review
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Stage 4: Server-Authoritative Human Approval Gate */}
+                  {approvalOpen && approvalPolicy && !isStale && (
+                    <div className="border-t border-line bg-canvas/80 p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="text-xs font-semibold text-ink">Stage 4 — Human Approval Gate</p>
+                          <p className="mt-0.5 text-[11px] text-ink-muted">{approvalPolicy.headline}</p>
+                          {caseHash && (
+                            <p className="mt-0.5 font-mono text-[10px] text-ink-muted">
+                              Server case hash: {caseHash.slice(0, 16)}… · Run {workflowRunId?.slice(0, 12) ?? 'not run'}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setApprovalOpen(false)}
+                          className="rounded p-1 text-ink-muted hover:text-ink cursor-pointer"
+                          aria-label="Close approval gate"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      {approvalPolicy.mode === 'hard_blocked' && (
+                        <div className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 px-3 py-2 text-xs text-red-800 dark:text-red-200">
+                          <span className="font-semibold">Hard blocker — cannot be overridden: </span>
+                          {approvalPolicy.hardBlockReasons.join(' ')}
+                        </div>
+                      )}
+
+                      {approvalPolicy.canApproveWithOverride && (
+                        <label className="block">
+                          <span className="text-[11px] font-medium text-ink">
+                            Override Rationale (required, min {approvalPolicy.minOverrideChars} chars — permanently recorded as OVERRIDE)
+                          </span>
+                          <textarea
+                            value={overrideReason}
+                            onChange={(e) => setOverrideReason(e.target.value)}
+                            rows={2}
+                            placeholder="Document clinical/coding justification for approving despite pending/blocked checks..."
+                            className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink placeholder:text-ink-muted focus:border-accent"
+                          />
+                        </label>
+                      )}
+
+                      <label className="block">
+                        <span className="text-[11px] font-medium text-ink-muted">Reviewer Notes (optional)</span>
+                        <input
+                          type="text"
+                          value={reviewerNotes}
+                          onChange={(e) => setReviewerNotes(e.target.value)}
+                          placeholder="e.g., Verified M1021 against wound care plan"
+                          className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:border-accent"
+                        />
+                      </label>
+
+                      {approvalError && (
+                        <p className="text-xs font-medium text-red-700 dark:text-red-300">{approvalError}</p>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => void submitHumanDecision('reject')}
+                          disabled={submittingApproval}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-surface px-3 py-1.5 text-xs font-medium text-red-700 dark:text-red-300 hover:bg-red-50/70 dark:hover:bg-red-950/30 disabled:opacity-50 cursor-pointer"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          Reject / Return
+                        </button>
+                        {approvalPolicy.canApproveWithOverride && (
+                          <button
+                            type="button"
+                            onClick={() => void submitHumanDecision('approve_with_override')}
+                            disabled={submittingApproval || overrideReason.trim().length < approvalPolicy.minOverrideChars}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            <UserCheck className="h-3.5 w-3.5" />
+                            {submittingApproval ? 'Saving...' : 'Approve with Override'}
+                          </button>
+                        )}
+                        {approvalPolicy.canApproveCleanly && (
+                          <button
+                            type="button"
+                            onClick={() => void submitHumanDecision('approve')}
+                            disabled={submittingApproval}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            {submittingApproval ? 'Saving...' : 'Confirm Clean Approval'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

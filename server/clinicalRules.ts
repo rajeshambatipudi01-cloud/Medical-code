@@ -102,10 +102,16 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   {
     id: 't2dm-autonomic-neuropathy',
     pattern: /\b(?:type\s*2|t2dm|type\s*ii|dm2)\s*(?:diabetes(?:\s+mellitus)?)?\s+with\s+(?:diabetic\s+)?autonomic\s+(?:poly)?neuropathy\b|\bdiabetic\s+autonomic\s+(?:poly)?neuropathy\b/gi,
-    code: 'E11.43',
-    concept: 'Type 2 diabetes mellitus with diabetic autonomic (poly)neuropathy',
+    code: (_m, _full, ctx) => (ctx.hasT1dm && !ctx.hasT2dm ? 'E10.43' : 'E11.43'),
+    concept: (_m, code) =>
+      code === 'E10.43'
+        ? 'Type 1 diabetes mellitus with diabetic autonomic (poly)neuropathy'
+        : 'Type 2 diabetes mellitus with diabetic autonomic (poly)neuropathy',
     confidence: 96,
-    rationale: 'Explicitly documented diabetic autonomic neuropathy.',
+    rationale: (code) =>
+      code === 'E10.43'
+        ? 'Linked to documented Type 1 diabetes with autonomic neuropathy.'
+        : 'Explicitly documented diabetic autonomic neuropathy.',
   },
   {
     id: 't2dm-polyneuropathy',
@@ -134,25 +140,34 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   },
   {
     id: 't2dm-pad-gangrene',
-    pattern: /\b(?:type\s*2|t2dm|type\s*ii|dm2)\s*(?:diabetes(?:\s+mellitus)?)?\s+with\s+(?:diabetic\s+)?(?:peripheral\s+angiopathy|pad|pvd)\s+with\s+gangrene\b|\bdiabetic\s+(?:peripheral\s+angiopathy|gangrene)\b/gi,
-    code: 'E11.52',
-    concept: 'Type 2 diabetes mellitus with diabetic peripheral angiopathy with gangrene',
+    pattern: /\b(?:type\s*2|t2dm|type\s*ii|dm2)\s*(?:diabetes(?:\s+mellitus)?)?\s+with\s+(?:diabetic\s+)?(?:peripheral\s+angiopathy|pad|pvd)\s+with\s+gangrene\b|\bdiabetic\s+(?:peripheral\s+angiopathy\s+with\s+gangrene|gangrene)\b/gi,
+    code: (_m, _full, ctx) => (ctx.hasT1dm && !ctx.hasT2dm ? 'E10.52' : 'E11.52'),
+    concept: (_m, code) =>
+      code === 'E10.52'
+        ? 'Type 1 diabetes mellitus with diabetic peripheral angiopathy with gangrene'
+        : 'Type 2 diabetes mellitus with diabetic peripheral angiopathy with gangrene',
     confidence: 97,
-    rationale: 'Explicitly documented diabetic peripheral angiopathy with gangrene (supersedes E11.51).',
+    rationale: 'Explicitly documented diabetic peripheral angiopathy with gangrene (supersedes E11.51/E10.51).',
   },
   {
     id: 't2dm-pad',
-    pattern: /\b(?:type\s*2|t2dm|type\s*ii|dm2)\s*(?:diabetes(?:\s+mellitus)?)?\s+with\s+(?:diabetic\s+)?(?:peripheral\s+angiopathy|pad|pvd)\b/gi,
-    code: 'E11.51',
-    concept: 'Type 2 diabetes mellitus with diabetic peripheral angiopathy without gangrene',
+    pattern: /\b(?:type\s*2|t2dm|type\s*ii|dm2)\s*(?:diabetes(?:\s+mellitus)?)?\s+with\s+(?:diabetic\s+)?(?:peripheral\s+angiopathy|pad|pvd)\b|\bdiabetic\s+peripheral\s+angiopathy\b/gi,
+    code: (_m, _full, ctx) => (ctx.hasT1dm && !ctx.hasT2dm ? 'E10.51' : 'E11.51'),
+    concept: (_m, code) =>
+      code === 'E10.51'
+        ? 'Type 1 diabetes mellitus with diabetic peripheral angiopathy without gangrene'
+        : 'Type 2 diabetes mellitus with diabetic peripheral angiopathy without gangrene',
     confidence: 95,
-    rationale: 'Mapped under ICD-10-CM diabetes with peripheral angiopathy rule.',
+    rationale: 'Mapped under ICD-10-CM diabetes with peripheral angiopathy without gangrene rule.',
   },
   {
     id: 't2dm-foot-ulcer',
     pattern: /\b(?:type\s*2|t2dm|type\s*ii|dm2)\s*(?:diabetes(?:\s+mellitus)?)?\s+with\s+(?:diabetic\s+)?foot\s+ulcer\b|\bdiabetic\s+foot\s+ulcer\b/gi,
-    code: 'E11.621',
-    concept: 'Type 2 diabetes mellitus with foot ulcer',
+    code: (_m, _full, ctx) => (ctx.hasT1dm && !ctx.hasT2dm ? 'E10.621' : 'E11.621'),
+    concept: (_m, code) =>
+      code === 'E10.621'
+        ? 'Type 1 diabetes mellitus with foot ulcer'
+        : 'Type 2 diabetes mellitus with foot ulcer',
     confidence: 95,
     rationale: 'Explicit diabetic foot ulcer; pair with specific L97.x site/severity code.',
     queryHint: 'Please document exact ulcer laterality, anatomical location (e.g., plantar midfoot), and depth/severity (fat layer, muscle, or bone) so the secondary L97.x code can be added.',
@@ -160,8 +175,11 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   {
     id: 't2dm-retinopathy',
     pattern: /\b(?:type\s*2|t2dm|type\s*ii|dm2)\s*(?:diabetes(?:\s+mellitus)?)?\s+with\s+(?:diabetic\s+)?retinopathy\b|\bdiabetic\s+retinopathy\b/gi,
-    code: 'E11.319',
-    concept: 'Type 2 diabetes mellitus with unspecified diabetic retinopathy without macular edema',
+    code: (_m, _full, ctx) => (ctx.hasT1dm && !ctx.hasT2dm ? 'E10.319' : 'E11.319'),
+    concept: (_m, code) =>
+      code === 'E10.319'
+        ? 'Type 1 diabetes mellitus with unspecified diabetic retinopathy without macular edema'
+        : 'Type 2 diabetes mellitus with unspecified diabetic retinopathy without macular edema',
     confidence: 91,
     rationale: 'Documented diabetic retinopathy; query for severity and macular edema status.',
     queryHint: 'Please specify whether diabetic retinopathy is nonproliferative (mild/moderate/severe) or proliferative, laterality, and presence of macular edema.',
@@ -169,8 +187,11 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   {
     id: 't2dm-nephropathy',
     pattern: /\b(?:type\s*2|t2dm|type\s*ii|dm2)\s*(?:diabetes(?:\s+mellitus)?)?\s+with\s+(?:diabetic\s+)?nephropathy\b|\bdiabetic\s+nephropathy\b/gi,
-    code: 'E11.21',
-    concept: 'Type 2 diabetes mellitus with diabetic nephropathy',
+    code: (_m, _full, ctx) => (ctx.hasT1dm && !ctx.hasT2dm ? 'E10.21' : 'E11.21'),
+    concept: (_m, code) =>
+      code === 'E10.21'
+        ? 'Type 1 diabetes mellitus with diabetic nephropathy'
+        : 'Type 2 diabetes mellitus with diabetic nephropathy',
     confidence: 95,
     rationale: 'Explicit diabetic nephropathy documented.',
   },
@@ -269,11 +290,18 @@ const SINGLE_LINE_RULES: PatternRule[] = [
     queryHint: 'Please clarify heart failure type (systolic, diastolic, or combined) and acuity (acute, chronic, or acute on chronic).',
   },
 
-  // Hypertension
+  // Hypertension (guard against pulmonary/portal/ocular/intracranial/gestational/secondary/white-coat)
   {
     id: 'htn-bare',
-    pattern: /\b(?:essential\s+(?:primary\s+)?hypertension|hypertension|htn|high\s+blood\s+pressure)\b/gi,
-    code: 'I10',
+    pattern: /\b(?:essential\s+(?:primary\s+)?hypertension|primary\s+hypertension|hypertension|htn|high\s+blood\s+pressure)\b/gi,
+    code: (m) => {
+      const input = m.input ?? '';
+      const before = input.slice(Math.max(0, m.index - 28), m.index).toLowerCase();
+      if (/\b(?:pulmonary|portal|ocular|intracranial|idiopathic\s+intracranial|gestational|pregnancy[- ]induced|maternal|renovascular|secondary|white\s+coat|orthostatic|pulm)\s+$/.test(before)) {
+        return null;
+      }
+      return 'I10';
+    },
     concept: 'Essential (primary) hypertension',
     method: 'guideline_default',
     confidence: 94,
@@ -358,7 +386,7 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   },
   {
     id: 'pneumonia-unspec',
-    pattern: /\b(?:community[- ]acquired\s+pneumonia|pneumonia|cap)\b/gi,
+    pattern: /\b(?:community[- ]acquired\s+pneumonia|pneumonia)\b/gi,
     code: 'J18.9',
     concept: 'Pneumonia, unspecified organism',
     method: 'guideline_default',
@@ -466,7 +494,14 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   {
     id: 'depression',
     pattern: /\b(?:major\s+depressive\s+disorder|depression)\b/gi,
-    code: 'F32.A',
+    code: (m) => {
+      const input = m.input ?? '';
+      const before = input.slice(Math.max(0, m.index - 24), m.index).toLowerCase();
+      if (/\b(?:respiratory|st[- ]?segment|st|cns|central\s+nervous\s+system|cardiac|myocardial|bone\s+marrow|mood\s+free\s+of|skin|skull)\s+$/.test(before)) {
+        return null;
+      }
+      return 'F32.A';
+    },
     concept: 'Depression, unspecified',
     confidence: 88,
     rationale: 'Documented depression without episode/severity specification.',
@@ -527,7 +562,14 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   {
     id: 'joint-presence-knee',
     pattern: /\b(right|left)\s+(?:total\s+)?knee\s+(?:replacement|arthroplasty|tka)\b/gi,
-    code: (m) => (m[1].toLowerCase() === 'right' ? 'Z96.651' : 'Z96.652'),
+    code: (m) => {
+      const input = m.input ?? '';
+      const before = input.slice(Math.max(0, m.index - 36), m.index).toLowerCase();
+      if (/\b(?:scheduled\s+for|pending|planned|upcoming|considering|candidate\s+for|needs?|recommended|referred\s+for|deferred|cancelled)\s+(?:a\s+|an\s+|the\s+)?$/.test(before)) {
+        return null;
+      }
+      return m[1].toLowerCase() === 'right' ? 'Z96.651' : 'Z96.652';
+    },
     concept: (_m, code) =>
       code === 'Z96.651' ? 'Presence of right artificial knee joint' : 'Presence of left artificial knee joint',
     confidence: 94,
@@ -536,7 +578,14 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   {
     id: 'joint-presence-hip',
     pattern: /\b(right|left)\s+(?:total\s+)?hip\s+(?:replacement|arthroplasty|tha)\b/gi,
-    code: (m) => (m[1].toLowerCase() === 'right' ? 'Z96.641' : 'Z96.642'),
+    code: (m) => {
+      const input = m.input ?? '';
+      const before = input.slice(Math.max(0, m.index - 36), m.index).toLowerCase();
+      if (/\b(?:scheduled\s+for|pending|planned|upcoming|considering|candidate\s+for|needs?|recommended|referred\s+for|deferred|cancelled)\s+(?:a\s+|an\s+|the\s+)?$/.test(before)) {
+        return null;
+      }
+      return m[1].toLowerCase() === 'right' ? 'Z96.641' : 'Z96.642';
+    },
     concept: (_m, code) =>
       code === 'Z96.641' ? 'Presence of right artificial hip joint' : 'Presence of left artificial hip joint',
     confidence: 94,
@@ -634,8 +683,12 @@ const SINGLE_LINE_RULES: PatternRule[] = [
     pattern: /\banemia\b/gi,
     code: (m) => {
       const input = m.input ?? '';
-      const before = input.slice(Math.max(0, m.index - 28), m.index).toLowerCase();
-      if (/(?:iron[- ]deficiency|pernicious|vitamin\s+b12|folate|sickle\s+cell|aplastic|hemolytic|acute\s+blood\s+loss|posthemorrhagic|macrocytic|megaloblastic)\s+$/.test(before)) {
+      const before = input.slice(Math.max(0, m.index - 36), m.index).toLowerCase();
+      const after = input.slice(m.index + m[0].length, Math.min(input.length, m.index + m[0].length + 32)).toLowerCase();
+      if (/(?:iron[- ]deficiency|pernicious|vitamin\s+b[- ]?12|b12|folate|sickle\s+cell|aplastic|hemolytic|acute\s+blood\s+loss|chronic\s+blood\s+loss|posthemorrhagic|macrocytic|megaloblastic|microcytic|normocytic|thalassemia|sideroblastic|autoimmune|renal|maternal)\s+$/.test(before)) {
+        return null;
+      }
+      if (/^\s+of\s+(?:chronic\s+disease|pregnancy|prematurity|neoplastic|malignancy|iron)/.test(after)) {
         return null;
       }
       return 'D64.9';
@@ -690,6 +743,35 @@ export function runClinicalRules(noteText: string): {
   const hasT2dm = /\b(?:type\s*2\s+diabetes|type\s*ii\s+diabetes|t2dm|dm2)\b/i.test(noteText);
   const hasT1dm = /\b(?:type\s*1\s+diabetes|type\s*i\s+diabetes|t1dm|dm1)\b/i.test(noteText);
 
+  // 0) Build non-codable section map once so Family History, Differential, and Allergies never emit active diagnoses
+  const nonActiveSectionByLine = new Map<number, { status: AssertionStatus; reason: string }>();
+  let activeSection: { status: AssertionStatus; reason: string } | null = null;
+  for (const line of lines) {
+    const t = line.clean.trim();
+    if (/^(?:family\s+(?:medical\s+)?history|fhx)\s*:?\s*$/i.test(t)) {
+      activeSection = { status: 'family_history', reason: 'Inside Family History section' };
+      nonActiveSectionByLine.set(line.index, activeSection);
+      continue;
+    }
+    if (/^(?:differential(?:\s+diagnosis)?|rule\s*out(?:\s+diagnoses)?)\s*:?\s*$/i.test(t)) {
+      activeSection = { status: 'uncertain', reason: 'Inside Differential / Rule-Out section' };
+      nonActiveSectionByLine.set(line.index, activeSection);
+      continue;
+    }
+    if (/^(?:allergies|medication\s+allergies)\s*:?\s*$/i.test(t)) {
+      activeSection = { status: 'negated', reason: 'Inside Allergies section' };
+      nonActiveSectionByLine.set(line.index, activeSection);
+      continue;
+    }
+    if (/^(?:assessment|diagnoses|diagnosis|problem\s+list|active\s+problems|plan(?:\s+of\s+care)?|assessment\s*(?:and|&|\/)\s*plan|history\s+of\s+present\s+illness|hpi|medications?|current\s+medications?|physical\s+exam|review\s+of\s+systems|ros|wound\s+care|objective|subjective|vital\s+signs|vitals|labs?|start\s+of\s+care|skilled\s+nursing|pmh|past\s+medical\s+history)\s*:?\s*$/i.test(t)) {
+      activeSection = null;
+      continue;
+    }
+    if (activeSection) {
+      nonActiveSectionByLine.set(line.index, activeSection);
+    }
+  }
+
   // 1) CKD Stage 3 across full text (supports PDF split-line "stage 3\nb" while rejecting prose "stage 3 a week ago")
   const ckd3Re = /\b(?:chronic\s+kidney\s+disease|ckd)\s*,?\s*stage\s*3(?:([ab])\b|\s*\r?\n\s*([ab])(?=[.,;:)]|\s*(?:\r?\n|$)))?/gi;
   let ckd3Match: RegExpExecArray | null;
@@ -702,12 +784,20 @@ export function runClinicalRules(noteText: string): {
     const lineEnd = lineEndRaw === -1 ? noteText.length : lineEndRaw;
     const lineText = noteText.slice(lineStart, lineEnd);
     const relStart = startIdx - lineStart;
-    const { status, reason } = isPrecededByStatus(lineText, relStart);
+    const relEnd = Math.min(lineText.length, relStart + ckd3Match[0].split(/\r?\n/)[0].length);
+    const sectionGuard = nonActiveSectionByLine.get(lineNum - 1);
 
     const pageHits = [...beforeAll.matchAll(/\[Page\s+(\d+)[^\]]*\]/gi)];
     const pageNum = pageHits.length > 0 ? pageHits[pageHits.length - 1][1] : null;
     const sourceLocation = pageNum ? `Page ${pageNum}, Line ${lineNum}` : `Line ${lineNum}`;
     const quote = lineText.replace(/\[Page\s+\d+[^\]]*\]/gi, '').trim();
+
+    if (sectionGuard) {
+      excluded.push({ phrase: ckd3Match[0].replace(/\s+/g, ' '), status: sectionGuard.status, reason: sectionGuard.reason, sourceLocation, verbatimQuote: quote });
+      continue;
+    }
+
+    const { status, reason } = isPrecededByStatus(lineText, relStart, relEnd);
 
     if (status !== 'active') {
       excluded.push({ phrase: ckd3Match[0].replace(/\s+/g, ' '), status, reason: reason ?? status, sourceLocation, verbatimQuote: quote });
@@ -744,11 +834,22 @@ export function runClinicalRules(noteText: string): {
     /\b(?:stage\s*(1|2|3|4|i{1,3}|iv|one|two|three|four)|(unstageable))\s+(sacral|coccyx|right\s+heel|left\s+heel|heel|right\s+hip|left\s+hip|right\s+buttock|left\s+buttock|right\s+ankle|left\s+ankle|right\s+elbow|left\s+elbow)\s+pressure\s+(?:ulcer|injury)\b/gi;
 
   for (const line of lines) {
+    const sectionGuard = nonActiveSectionByLine.get(line.index);
     for (const re of [pressureRe1, pressureRe2]) {
       re.lastIndex = 0;
       let m: RegExpExecArray | null;
       while ((m = re.exec(line.clean)) !== null) {
-        const { status, reason } = isPrecededByStatus(line.clean, m.index);
+        if (sectionGuard) {
+          excluded.push({
+            phrase: m[0],
+            status: sectionGuard.status,
+            reason: sectionGuard.reason,
+            sourceLocation: line.sourceLocation,
+            verbatimQuote: line.clean,
+          });
+          continue;
+        }
+        const { status, reason } = isPrecededByStatus(line.clean, m.index, m.index + m[0].length);
         if (status !== 'active') {
           excluded.push({
             phrase: m[0],
@@ -792,11 +893,22 @@ export function runClinicalRules(noteText: string): {
   };
 
   for (const line of lines) {
+    const sectionGuard = nonActiveSectionByLine.get(line.index);
     for (const rule of SINGLE_LINE_RULES) {
       rule.pattern.lastIndex = 0;
       let m: RegExpExecArray | null;
       while ((m = rule.pattern.exec(line.clean)) !== null) {
-        const { status, reason } = isPrecededByStatus(line.clean, m.index);
+        if (sectionGuard) {
+          excluded.push({
+            phrase: m[0],
+            status: sectionGuard.status,
+            reason: sectionGuard.reason,
+            sourceLocation: line.sourceLocation,
+            verbatimQuote: line.clean,
+          });
+          continue;
+        }
+        const { status, reason } = isPrecededByStatus(line.clean, m.index, m.index + m[0].length);
         if (status !== 'active') {
           excluded.push({
             phrase: m[0],
@@ -829,9 +941,14 @@ export function runClinicalRules(noteText: string): {
 
   // 4) Unspecified Osteoarthritis check (keeps note-level laterality)
   for (const line of lines) {
+    const sectionGuard = nonActiveSectionByLine.get(line.index);
     const oaMatch = /\bosteoarthritis\s+of\s+(?:the\s+)?(?:(left|right|bilateral)\s+)?knee\b/i.exec(line.clean);
     if (oaMatch) {
-      const { status, reason } = isPrecededByStatus(line.clean, oaMatch.index);
+      if (sectionGuard) {
+        excluded.push({ phrase: oaMatch[0], status: sectionGuard.status, reason: sectionGuard.reason, sourceLocation: line.sourceLocation, verbatimQuote: line.clean });
+        continue;
+      }
+      const { status, reason } = isPrecededByStatus(line.clean, oaMatch.index, oaMatch.index + oaMatch[0].length);
       if (status !== 'active') {
         excluded.push({ phrase: oaMatch[0], status, reason: reason ?? status, sourceLocation: line.sourceLocation, verbatimQuote: line.clean });
       } else {
@@ -859,18 +976,40 @@ export function runClinicalRules(noteText: string): {
     }
   }
 
-  // 4b) Personal history of DVT / venous thrombosis (explicitly codable as Z86.718, not excluded as historical)
-  const hxDvtRe = /\b(?:personal\s+)?(?:history\s+of|h\/o|hx\s+of|pmh\s+of)\s+(?:a\s+|an\s+|prior\s+|previous\s+)?(?:dvt|deep\s+vein\s+thrombosis|deep\s+venous\s+thrombosis|venous\s+thrombosis)\b/gi;
+  // 4b) Personal history of DVT / venous thrombosis (explicitly codable as Z86.718, guarded against negated/family/uncertain history)
+  const hxDvtRe = /\b(?:personal\s+)?(?:history\s+of|h\/o|hx\s*(?:of|:)|pmh\s*(?:of|:))\s+(?:a\s+|an\s+|prior\s+|previous\s+)?(?:dvt|deep\s+vein\s+thrombosis|deep\s+venous\s+thrombosis|venous\s+thrombosis)\b/gi;
   for (const line of lines) {
+    const sectionGuard = nonActiveSectionByLine.get(line.index);
     hxDvtRe.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = hxDvtRe.exec(line.clean)) !== null) {
-      const before = line.clean.slice(Math.max(0, m.index - 24), m.index).toLowerCase();
-      if (/\b(?:no|denies|negative\s+for|without|family)\s+$/.test(before)) {
+      if (sectionGuard) {
         excluded.push({
           phrase: m[0],
-          status: before.includes('family') ? 'family_history' : 'negated',
-          reason: before.includes('family') ? 'Family history of DVT (not personal history Z86.718)' : 'Negated personal history of DVT',
+          status: sectionGuard.status,
+          reason: sectionGuard.reason,
+          sourceLocation: line.sourceLocation,
+          verbatimQuote: line.clean,
+        });
+        continue;
+      }
+      const before = line.clean.slice(Math.max(0, m.index - 45), m.index).toLowerCase();
+      const after = line.clean.slice(m.index + m[0].length, Math.min(line.clean.length, m.index + m[0].length + 32)).toLowerCase();
+      if (/\b(?:family|mother|father|sister|brother|maternal|paternal)\b/.test(before)) {
+        excluded.push({
+          phrase: m[0],
+          status: 'family_history',
+          reason: 'Family history of DVT (not personal history Z86.718)',
+          sourceLocation: line.sourceLocation,
+          verbatimQuote: line.clean,
+        });
+        continue;
+      }
+      if (/\b(?:no|not|denies|denied|negative\s+for|without|rule\s*out|r\/o|unlikely|unknown)\b/.test(before) || /^\s*(?:ruled\s+out|negative|denied|unlikely)\b/.test(after)) {
+        excluded.push({
+          phrase: m[0],
+          status: 'negated',
+          reason: 'Negated or unconfirmed personal history of DVT',
           sourceLocation: line.sourceLocation,
           verbatimQuote: line.clean,
         });
@@ -984,11 +1123,14 @@ export function runClinicalRules(noteText: string): {
     });
   }
 
-  // Suppress less-specific duplicates
+  // Suppress less-specific duplicates and superseded diabetic/vascular codes
   if (findings.some((f) => f.code === 'D63.1')) suppressed.add('D64.9');
   if (findings.some((f) => f.code.startsWith('E11.') && f.code !== 'E11.9')) suppressed.add('E11.9');
+  if (findings.some((f) => f.code === 'E11.22')) suppressed.add('E11.21');
   if (findings.some((f) => f.code === 'E11.52')) suppressed.add('E11.51');
   if (findings.some((f) => f.code.startsWith('E10.') && f.code !== 'E10.9')) suppressed.add('E10.9');
+  if (findings.some((f) => f.code === 'E10.22')) suppressed.add('E10.21');
+  if (findings.some((f) => f.code === 'E10.52')) suppressed.add('E10.51');
   if (findings.some((f) => f.code.startsWith('I50.') && f.code !== 'I50.9')) suppressed.add('I50.9');
   if (findings.some((f) => f.code === 'J44.1' || f.code === 'J44.0')) suppressed.add('J44.9');
   if (findings.some((f) => f.code.startsWith('J45.') && f.code !== 'J45.909')) suppressed.add('J45.909');

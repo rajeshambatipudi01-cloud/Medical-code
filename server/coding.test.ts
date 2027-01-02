@@ -420,3 +420,356 @@ test('expanded FY2027 home-health clinical rules emit verified billable codes an
     assert.ok(!codes.has(suppressed), `Expected ${suppressed} to be suppressed`);
   }
 });
+
+test('false-positive diagnosis traps are strictly rejected across rules and sections', () => {
+  const res = runFullCodingPipeline(index, {
+    noteText: [
+      'Assessment:',
+      'Diabetic peripheral angiopathy.',
+      'Pulmonary hypertension.',
+      'Portal hypertension.',
+      'Medication bottle cap opened easily.',
+      'Respiratory depression resolved.',
+      'ST depression noted on old ECG.',
+      'Iron deficiency anemia.',
+      'Anemia of chronic disease.',
+      'Scheduled for right total knee replacement next month.',
+      'No fever, pneumonia, or sepsis.',
+      'COPD ruled out.',
+      'No personal history of DVT.',
+      'Type 1 diabetes mellitus with diabetic autonomic neuropathy.',
+      'Type 2 diabetes mellitus? No, Type 1 only.',
+      'Family History:',
+      'Essential hypertension.',
+      'Chronic kidney disease stage 3a.',
+      'Depression.',
+      'Pressure ulcer of the sacral region, stage 2.',
+    ].join('\n'),
+    jurisdiction: 'US',
+    serviceDate: '2026-10-15',
+  });
+
+  const codes = new Set(res.codes.map((c) => c.code));
+  // Bare diabetic peripheral angiopathy must be E11.51 (NOT E11.52 gangrene!)
+  assert.ok(codes.has('E11.51'), `Expected E11.51 (without gangrene) in ${[...codes].join(', ')}`);
+  assert.ok(!codes.has('E11.52'), 'Must NOT upcode bare peripheral angiopathy to E11.52 gangrene');
+  // Non-essential HTN, bare "cap", non-psych depression, iron/ACD anemia, planned TKA, negated lists, trailing ruled out, family history section must NOT emit false codes
+  for (const forbidden of ['I10', 'J18.9', 'A41.9', 'J44.9', 'F32.A', 'D64.9', 'Z96.651', 'Z86.718', 'N18.31', 'L89.152']) {
+    assert.ok(!codes.has(forbidden), `False positive ${forbidden} emitted in ${[...codes].join(', ')}`);
+  }
+});
+
+test('Client Auditor fails closed on empty notes, missing AI, AI outages, incomplete candidates, and unsupported verdicts', async () => {
+  const { evaluateClientAuditor, reconcileCandidateVerifications } = await import('./auditor.ts');
+
+  // 1) Empty note -> blocked (never 'ready')
+  const emptyRes = runFullCodingPipeline(index, {
+    noteText: 'Patient resting comfortably.',
+    jurisdiction: 'US',
+    serviceDate: '2026-10-15',
+  });
+  assert.equal(emptyRes.auditorStatus, 'blocked');
+
+  // 2a) Clean deterministic codes without warnings or AI audit -> pending_ai_verification (never 'ready')
+  const detRes = runFullCodingPipeline(index, {
+    noteText: 'Assessment:\nEssential hypertension.\nHyperlipidemia.',
+    jurisdiction: 'US',
+    serviceDate: '2026-10-15',
+  });
+  assert.equal(detRes.auditorStatus, 'pending_ai_verification');
+
+  // 2b) Tabular XML CodeFirst warning before AI audit -> review_queries (fail-closed)
+  const warnRes = runFullCodingPipeline(index, {
+    noteText: 'Assessment:\nEssential hypertension.\nChronic systolic heart failure.',
+    jurisdiction: 'US',
+    serviceDate: '2026-10-15',
+  });
+  assert.equal(warnRes.auditorStatus, 'review_queries');
+
+  // 3) AI outage / unconfigured / invalid -> blocked
+  for (const badStatus of ['unconfigured', 'unavailable', 'invalid_response'] as const) {
+    const out = evaluateClientAuditor({
+      jurisdiction: 'US',
+      codes: detRes.codes,
+      tabularValidationIssues: [],
+      clinicianQueryCount: 0,
+      aiResult: { status: badStatus, codeVerifications: [], issues: [] },
+    });
+    assert.equal(out.status, 'blocked', `Expected ${badStatus} to fail closed to blocked`);
+    assert.equal(out.canSignOffCleanly, false);
+  }
+
+  // 4) Incomplete candidate coverage (one code missing) -> blocked
+  const firstCode = detRes.codes[0].code;
+  const incomplete = reconcileCandidateVerifications(
+    detRes.codes.map((c) => c.code),
+    [{ code: firstCode, verdict: 'supported', reason: 'ok', evidenceQuote: 'q', suggestion: '' }],
+  );
+  assert.equal(incomplete.coverage.complete, false);
+  assert.ok(incomplete.coverage.missingCodes.length >= 1);
+  const incAudit = evaluateClientAuditor({
+    jurisdiction: 'US',
+    codes: detRes.codes,
+    tabularValidationIssues: [],
+    clinicianQueryCount: 0,
+    aiResult: { status: 'completed', codeVerifications: incomplete.verifications, issues: [] },
+  });
+  assert.equal(incAudit.status, 'blocked');
+
+  // 5) Conflicting verdicts pick strictest
+  const conflicted = reconcileCandidateVerifications(
+    [firstCode],
+    [
+      { code: firstCode, verdict: 'supported', reason: 'ok', evidenceQuote: 'q', suggestion: '' },
+      { code: firstCode, verdict: 'unsupported', reason: 'nope', evidenceQuote: '', suggestion: 'drop' },
+    ],
+  );
+  assert.equal(conflicted.verifications[0].verdict, 'unsupported');
+  assert.deepEqual(conflicted.coverage.conflictingCodes, [firstCode]);
+
+  // 6) Complete 1:1 supported verification with zero errors/queries -> ONLY NOW 'ready'
+  const cleanAudit = evaluateClientAuditor({
+    jurisdiction: 'US',
+    codes: detRes.codes,
+    tabularValidationIssues: [],
+    clinicianQueryCount: 0,
+    aiResult: {
+      status: 'completed',
+      codeVerifications: detRes.codes.map((c) => ({
+        code: c.code,
+        verdict: 'supported',
+        reason: 'Verbatim match',
+        evidenceQuote: c.verbatimQuote,
+        suggestion: '',
+      })),
+      issues: [],
+    },
+  });
+  assert.equal(cleanAudit.status, 'ready');
+  assert.equal(cleanAudit.canSignOffCleanly, true);
+});
+
+test('connected 4-stage workflow enforces SHA-256 staleness checks, hard blocks, override rationale, and persists approvals', async () => {
+  const os = await import('node:os');
+  const fs = await import('node:fs');
+  const { WorkflowStore, computeServerCaseHash, submitWorkflowApproval } = await import('./workflowStore.ts');
+  const { evaluateApprovalPolicy, evaluateClientAuditor } = await import('./auditor.ts');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hc-wf-test-'));
+  try {
+    const store = new WorkflowStore(tmpDir);
+    const cleanNote = 'Assessment:\nEssential hypertension.\nHyperlipidemia.';
+    const serviceDate = '2026-10-15';
+
+    // 1) Hard block (0 codes) rejects BOTH clean approve and override (422)
+    const hardRes = submitWorkflowApproval(index, store, {
+      noteText: 'Patient resting comfortably.',
+      jurisdiction: 'US',
+      serviceDate,
+      patientRef: 'SYN-EMPTY',
+      sourceType: 'text',
+      pageCount: 1,
+      decision: 'approve_with_override',
+      overrideReason: 'Attempting to override empty chart should still fail hard.',
+      approvedBy: 'coder-1',
+    });
+    assert.equal(hardRes.ok, false);
+    assert.equal(hardRes.httpStatus, 422);
+
+    // 2) Clean approve WITHOUT server AI verification fails closed (409)
+    const unverifiedRes = submitWorkflowApproval(index, store, {
+      noteText: cleanNote,
+      jurisdiction: 'US',
+      serviceDate,
+      patientRef: 'SYN-UNVER',
+      sourceType: 'text',
+      pageCount: 1,
+      decision: 'approve',
+      approvedBy: 'coder-1',
+    });
+    assert.equal(unverifiedRes.ok, false);
+    assert.equal(unverifiedRes.httpStatus, 409);
+
+    // Save a server-verified clean workflow run (1:1 supported coverage)
+    const coding = runFullCodingPipeline(index, { noteText: cleanNote, jurisdiction: 'US', serviceDate });
+    const cleanHash = computeServerCaseHash({
+      noteText: cleanNote,
+      jurisdiction: 'US',
+      serviceDate,
+      codes: coding.codes.map((c) => c.code),
+    });
+    const cleanAi = {
+      provider: 'gemini' as const,
+      model: 'gemini-helium',
+      status: 'completed' as const,
+      overallVerdict: 'aligned' as const,
+      summary: 'All codes supported.',
+      codeVerifications: coding.codes.map((c) => ({
+        code: c.code,
+        verdict: 'supported' as const,
+        reason: 'Matches note verbatim',
+        evidenceQuote: c.verbatimQuote,
+        suggestion: '',
+      })),
+      issues: [],
+      suggestions: [],
+      findings: [],
+      limitations: [],
+      elapsedMs: 100,
+    };
+    const cleanAudit = evaluateClientAuditor({
+      jurisdiction: 'US',
+      codes: coding.codes,
+      tabularValidationIssues: coding.tabularValidationIssues,
+      clinicianQueryCount: coding.clinicianQueries.length,
+      aiResult: cleanAi,
+    });
+    const cleanPolicy = evaluateApprovalPolicy({
+      jurisdiction: 'US',
+      codes: coding.codes,
+      tabularValidationIssues: coding.tabularValidationIssues,
+      clientAudit: cleanAudit,
+    });
+    store.saveRun({
+      workflowRunId: 'wf-clean-1',
+      caseHash: cleanHash,
+      patientRef: 'SYN-CLEAN',
+      jurisdiction: 'US',
+      serviceDate,
+      createdAt: new Date().toISOString(),
+      createdBy: 'coder-1',
+      coding,
+      aiAnalysis: cleanAi,
+      clientAudit: cleanAudit,
+      approvalPolicy: cleanPolicy,
+    });
+
+    // 3) Stale note edit invalidates clean workflowRunId (409)
+    const staleRes = submitWorkflowApproval(index, store, {
+      workflowRunId: 'wf-clean-1',
+      noteText: `${cleanNote}\nAcute urinary tract infection.`,
+      jurisdiction: 'US',
+      serviceDate,
+      patientRef: 'SYN-CLEAN',
+      sourceType: 'text',
+      pageCount: 1,
+      decision: 'approve',
+      approvedBy: 'coder-1',
+    });
+    assert.equal(staleRes.ok, false);
+    assert.equal(staleRes.httpStatus, 409);
+
+    // 4) Exact hash match + complete 1:1 verification allows clean approval (201)
+    const approvedRes = submitWorkflowApproval(index, store, {
+      workflowRunId: 'wf-clean-1',
+      noteText: cleanNote,
+      jurisdiction: 'US',
+      serviceDate,
+      patientRef: 'SYN-CLEAN',
+      sourceType: 'text',
+      pageCount: 1,
+      decision: 'approve',
+      reviewerNotes: 'Verified against chart.',
+      approvedBy: 'coder-1',
+    });
+    assert.equal(approvedRes.ok, true);
+    assert.equal(approvedRes.httpStatus, 201);
+    assert.equal(approvedRes.approval?.outcome, 'approved');
+    assert.equal(approvedRes.approval?.caseHash, cleanHash);
+
+    // 5) AI outage run blocks clean approve and requires 20+ char override rationale
+    const outageAi = {
+      provider: 'gemini' as const,
+      model: 'gemini-helium',
+      status: 'unavailable' as const,
+      codeVerifications: [],
+      issues: [],
+      suggestions: [],
+      findings: [],
+      limitations: ['Simulated outage'],
+      elapsedMs: 50,
+    };
+    const outageAudit = evaluateClientAuditor({
+      jurisdiction: 'US',
+      codes: coding.codes,
+      tabularValidationIssues: coding.tabularValidationIssues,
+      clinicianQueryCount: coding.clinicianQueries.length,
+      aiResult: outageAi,
+    });
+    store.saveRun({
+      workflowRunId: 'wf-outage-1',
+      caseHash: cleanHash,
+      patientRef: 'SYN-OUTAGE',
+      jurisdiction: 'US',
+      serviceDate,
+      createdAt: new Date().toISOString(),
+      createdBy: 'coder-1',
+      coding,
+      aiAnalysis: outageAi,
+      clientAudit: outageAudit,
+      approvalPolicy: evaluateApprovalPolicy({
+        jurisdiction: 'US',
+        codes: coding.codes,
+        tabularValidationIssues: coding.tabularValidationIssues,
+        clientAudit: outageAudit,
+      }),
+    });
+
+    const shortOverride = submitWorkflowApproval(index, store, {
+      workflowRunId: 'wf-outage-1',
+      noteText: cleanNote,
+      jurisdiction: 'US',
+      serviceDate,
+      patientRef: 'SYN-OUTAGE',
+      sourceType: 'text',
+      pageCount: 1,
+      decision: 'approve_with_override',
+      overrideReason: 'too short',
+      approvedBy: 'lead-coder',
+    });
+    assert.equal(shortOverride.ok, false);
+    assert.equal(shortOverride.httpStatus, 400);
+
+    const validOverride = submitWorkflowApproval(index, store, {
+      workflowRunId: 'wf-outage-1',
+      noteText: cleanNote,
+      jurisdiction: 'US',
+      serviceDate,
+      patientRef: 'SYN-OUTAGE',
+      sourceType: 'text',
+      pageCount: 1,
+      decision: 'approve_with_override',
+      overrideReason: 'Gemini outage verified; manually audited I10 and E78.5 against source PDF.',
+      approvedBy: 'lead-coder',
+    });
+    assert.equal(validOverride.ok, true);
+    assert.equal(validOverride.approval?.outcome, 'approved_with_override');
+    assert.ok((validOverride.approval?.blockerReasons.length ?? 0) >= 1);
+
+    // 6) Reject decision records cleanly
+    const rejRes = submitWorkflowApproval(index, store, {
+      noteText: cleanNote,
+      jurisdiction: 'US',
+      serviceDate,
+      patientRef: 'SYN-REJ',
+      sourceType: 'text',
+      pageCount: 1,
+      decision: 'reject',
+      reviewerNotes: 'Returned for clinician signature.',
+      approvedBy: 'coder-2',
+    });
+    assert.equal(rejRes.ok, true);
+    assert.equal(rejRes.approval?.outcome, 'rejected');
+
+    // 7) Fresh store reloaded from disk retains all 3 audit records
+    const reloaded = new WorkflowStore(tmpDir);
+    assert.equal(reloaded.listApprovals().length, 3);
+    assert.deepEqual(
+      reloaded.listApprovals().map((a) => a.outcome),
+      ['rejected', 'approved_with_override', 'approved'],
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

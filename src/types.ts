@@ -137,7 +137,7 @@ export interface CodingResponse {
   oasisCues: OasisCue[];
   oasisReadinessScore: number;
   pdgmAnalysis: PdgmAnalysis;
-  auditorStatus: 'ready' | 'review_queries' | 'india_isolation';
+  auditorStatus: 'ready' | 'pending_ai_verification' | 'review_queries' | 'blocked' | 'india_isolation';
   auditorSummary: string;
   fhirBundle: Record<string, unknown>;
 }
@@ -154,10 +154,23 @@ export interface AiClinicalFinding {
 
 export interface AiCodeVerification {
   code: string;
-  verdict: 'supported' | 'needs_specificity' | 'questionable' | 'unsupported';
+  verdict: 'supported' | 'needs_specificity' | 'questionable' | 'unsupported' | 'unverified';
   reason: string;
   evidenceQuote: string;
   suggestion: string;
+}
+
+export interface AiCandidateCoverage {
+  expectedCount: number;
+  verifiedCount: number;
+  supportedCount: number;
+  needsReviewCount: number;
+  unsupportedCount: number;
+  missingCodes: string[];
+  conflictingCodes: string[];
+  extraCodes: string[];
+  complete: boolean;
+  allSupported: boolean;
 }
 
 export interface AiAuditIssue {
@@ -188,6 +201,7 @@ export interface AiClinicalAnalysis {
   overallVerdict?: 'aligned' | 'needs_review' | 'issues_found';
   summary?: string;
   codeVerifications?: AiCodeVerification[];
+  candidateCoverage?: AiCandidateCoverage;
   issues?: AiAuditIssue[];
   suggestions?: AiAuditSuggestion[];
   findings: AiClinicalFinding[];
@@ -261,6 +275,42 @@ export interface PlaybookEntry {
   createdAt: string;
 }
 
+export type ApprovalOutcome = 'approved' | 'approved_with_override' | 'rejected';
+export type ApprovalMode = 'clean_allowed' | 'override_required' | 'hard_blocked' | 'india_isolation';
+
+export interface ApprovalPolicyEvaluation {
+  mode: ApprovalMode;
+  canApproveCleanly: boolean;
+  canApproveWithOverride: boolean;
+  canReject: boolean;
+  minOverrideChars: number;
+  hardBlockReasons: string[];
+  headline: string;
+}
+
+export interface ClientAuditorEvaluation {
+  status: 'ready' | 'pending_ai_verification' | 'review_queries' | 'blocked' | 'india_isolation';
+  canSignOffCleanly: boolean;
+  requiresOverride: boolean;
+  summary: string;
+  reasons: string[];
+  coverage: AiCandidateCoverage | null;
+}
+
+export interface WorkflowRunResponse {
+  workflowRunId: string;
+  caseHash: string;
+  patientRef: string;
+  jurisdiction: 'US' | 'IN';
+  serviceDate: string;
+  createdAt: string;
+  createdBy: string;
+  coding: CodingResponse;
+  aiAnalysis: AiClinicalAnalysis;
+  clientAudit: ClientAuditorEvaluation;
+  approvalPolicy: ApprovalPolicyEvaluation;
+}
+
 export interface SignedReview {
   id: string;
   patientRef: string;
@@ -273,6 +323,17 @@ export interface SignedReview {
   codes: CodedDiagnosis[];
   signedAt: string;
   noteExcerpt: string;
+  workflowRunId?: string | null;
+  caseHash?: string;
+  outcome?: ApprovalOutcome;
+  auditorStatus?: CodingResponse['auditorStatus'];
+  aiStatus?: AiClinicalAnalysis['status'] | 'not_run';
+  aiModel?: string | null;
+  candidateCoverage?: AiCandidateCoverage | null;
+  overrideReason?: string;
+  reviewerNotes?: string;
+  blockerReasons?: string[];
+  approvedBy?: string;
 }
 
 export type MdmLevel = 'straightforward' | 'low' | 'moderate' | 'high';

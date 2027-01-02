@@ -172,6 +172,24 @@ export default function App() {
       .catch(() => {
         // ignore meta fetch error
       });
+    if (!IS_STATIC_MODE) {
+      authFetch('/api/workflow/approvals')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data && Array.isArray(data.approvals)) {
+            const serverList = data.approvals as SignedReview[];
+            setReviews((prev) => {
+              const seen = new Set(serverList.map((item) => item.id));
+              const merged = [...serverList, ...prev.filter((item) => !seen.has(item.id))];
+              saveSignedReviews(merged);
+              return merged;
+            });
+          }
+        })
+        .catch(() => {
+          // keep local cached reviews on transient failure
+        });
+    }
   }, [authStatus?.authenticated]);
 
   const showToast = (msg: string) => {
@@ -224,7 +242,7 @@ export default function App() {
 
   const handleSignOff = (review: SignedReview) => {
     setReviews((prev) => {
-      const next = [review, ...prev];
+      const next = [review, ...prev.filter((x) => x.id !== review.id)];
       saveSignedReviews(next);
       return next;
     });
@@ -244,11 +262,21 @@ export default function App() {
       saveSignedReviews(next);
       return next;
     });
+    if (!IS_STATIC_MODE && id.startsWith('apr-')) {
+      void authFetch(`/api/workflow/approvals/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {
+        // ignore transient delete errors
+      });
+    }
   };
 
   const handleClearReviews = () => {
     setReviews([]);
     saveSignedReviews([]);
+    if (!IS_STATIC_MODE) {
+      void authFetch('/api/workflow/approvals/clear', { method: 'POST' }).catch(() => {
+        // ignore transient clear errors
+      });
+    }
     showToast('Shift history cleared.');
   };
 

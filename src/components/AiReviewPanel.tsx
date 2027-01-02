@@ -50,6 +50,7 @@ const VERDICT_META: Record<AiCodeVerification['verdict'], { label: string; class
   supported: { label: 'Supported', className: 'text-emerald-700 dark:text-emerald-400' },
   needs_specificity: { label: 'Needs specificity', className: 'text-amber-700 dark:text-amber-400' },
   questionable: { label: 'Questionable', className: 'text-amber-700 dark:text-amber-400' },
+  unverified: { label: 'Unverified (missing from AI)', className: 'text-red-700 dark:text-red-400' },
   unsupported: { label: 'Unsupported', className: 'text-red-700 dark:text-red-400' },
 };
 
@@ -260,7 +261,7 @@ export function AiReviewPanel({
           ) : (
             <>
               {/* Verdict Header */}
-              {aiResult.status === 'completed' && (
+              {aiResult.status === 'completed' ? (
                 <div className="space-y-2 border-b border-line pb-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className={`inline-flex items-center gap-1.5 text-sm font-semibold ${OVERALL_META[aiResult.overallVerdict ?? 'needs_review'].className}`}>
@@ -268,16 +269,38 @@ export function AiReviewPanel({
                       <span>{OVERALL_META[aiResult.overallVerdict ?? 'needs_review'].label}</span>
                     </div>
                     <span className="text-xs text-ink-muted tabular-nums">
-                      {verifications.length} verified
+                      {aiResult.candidateCoverage
+                        ? `${aiResult.candidateCoverage.verifiedCount}/${aiResult.candidateCoverage.expectedCount} candidates checked`
+                        : `${verifications.length} verified`}
                       <span className="mx-1.5 text-line-strong" aria-hidden="true">·</span>
                       {issues.length} issue{issues.length === 1 ? '' : 's'}
                       <span className="mx-1.5 text-line-strong" aria-hidden="true">·</span>
                       {suggestions.length} suggestion{suggestions.length === 1 ? '' : 's'}
                     </span>
                   </div>
+                  {aiResult.candidateCoverage && aiResult.candidateCoverage.missingCodes.length > 0 && (
+                    <div className="rounded-md border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 px-3 py-2 text-xs text-red-800 dark:text-red-200">
+                      Fail-closed: AI omitted {aiResult.candidateCoverage.missingCodes.length} candidate code(s) ({aiResult.candidateCoverage.missingCodes.join(', ')}). This chart cannot pass verification until all candidates are checked.
+                    </div>
+                  )}
+                  {aiResult.candidateCoverage && aiResult.candidateCoverage.conflictingCodes.length > 0 && (
+                    <div className="rounded-md border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+                      AI returned conflicting verdicts for {aiResult.candidateCoverage.conflictingCodes.join(', ')}; the strictest verdict was applied.
+                    </div>
+                  )}
                   {aiResult.summary && (
                     <p className="text-xs leading-relaxed text-ink-secondary">{aiResult.summary}</p>
                   )}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 px-3.5 py-3 text-xs text-red-800 dark:text-red-200 space-y-1">
+                  <p className="font-semibold flex items-center gap-1.5">
+                    <ShieldAlert className="h-4 w-4 shrink-0" />
+                    AI verification incomplete — fail-closed gate active
+                  </p>
+                  <p>
+                    Status: <span className="font-mono">{aiResult.status}</span>. Outages, missing keys, or malformed AI responses are never treated as a safe coding result.
+                  </p>
                 </div>
               )}
 

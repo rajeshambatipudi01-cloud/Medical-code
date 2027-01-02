@@ -15,16 +15,25 @@ export interface ExtractedEvidence {
 }
 
 const NEGATION_BEFORE_RE =
-  /(?:^|[\s;,(:])(?:no|denies|denied|negative for|without|free of|absent|resolved|rules out|no evidence of|no signs? of|no history of)\s+(?:any\s+|further\s+|active\s+|acute\s+|new\s+|significant\s+)?$/i;
+  /(?:^|[\s;,(:])(?:no|not|denies|denied|negative\s+for|without|free\s+(?:of|from)|absent|resolved|rules?\s+out|ruled\s+out|no\s+evidence\s+of|no\s+signs?\s+of|no\s+history\s+of|no\s+personal\s+history\s+of|no\s+known|not\s+consistent\s+with|unlikely\s+to\s+(?:be|have)|does\s+not\s+have|doesn['’]t\s+have)\s+(?:any\s+|further\s+|active\s+|acute\s+|new\s+|significant\s+|current\s+|personal\s+|prior\s+)?$/i;
+
+const LEADING_NEGATION_CLAUSE_RE =
+  /^\s*(?:no|denies|denied|negative\s+for|without|free\s+(?:of|from)|no\s+evidence\s+of|no\s+signs?\s+of|no\s+history\s+of)\b/i;
 
 const UNCERTAIN_BEFORE_RE =
-  /(?:^|[\s;,(:])(?:possible|probable|suspected|likely|questionable|rule\s*out|r\/o|evaluate\s+for|concerning\s+for|vs\.?|versus|may\s+represent)\s+(?:a\s+|an\s+|the\s+)?$/i;
+  /(?:^|[\s;,(:])(?:possible|probable|suspected|likely|questionable|rule\s*out|r\/o|cannot\s+rule\s+out|can['’]t\s+rule\s+out|evaluate\s+for|eval\s+for|screen(?:ing)?\s+for|concerning\s+for|concern\s+for|concerned\s+for|differential\s+(?:includes?|dx)?|risk\s+(?:of|for)|at\s+risk\s+(?:of|for)|prevent(?:ion\s+of)?|precautions?\s+for|vs\.?|versus|may\s+represent)\s+(?:a\s+|an\s+|the\s+|any\s+|possible\s+)?$/i;
 
 const HISTORICAL_BEFORE_RE =
-  /(?:^|[\s;,(:])(?:history\s+of|h\/o|hx\s+of|past\s+history\s+of|pmh\s+of|former|previous|prior|resolved|status\s+post|s\/p|healed)\s+(?:a\s+|an\s+|the\s+)?$/i;
+  /(?:^|[\s;,(:])(?:history\s+of|h\/o|hx\s*(?:of|:)|pmh\s*(?:of|:)|past\s+(?:medical\s+)?history\s*(?:of|:)|former|previous|prior|resolved|status\s+post|s\/p|healed|inactive)\s+(?:a\s+|an\s+|the\s+|prior\s+|previous\s+)?$/i;
 
 const FAMILY_BEFORE_RE =
-  /(?:^|[\s;,(:])(?:family\s+history\s+of|fhx?\s+of|mother\s+with|father\s+with|sister\s+with|brother\s+with)\s+/i;
+  /(?:^|[\s;,(:])(?:family\s+(?:history|hx)\s*(?:of|:)|fhx?\s*(?:of|:)|mother\s+(?:with|had)|father\s+(?:with|had)|sister\s+(?:with|had)|brother\s+(?:with|had)|parent\s+(?:with|had)|maternal\s+|paternal\s+)/i;
+
+const TRAILING_NEGATION_RE =
+  /^\s*(?:[,;:]?\s*(?:is|are|was|were|has\s+been)?\s*(?:ruled\s+out|excluded|unlikely|absent|negative|neg\b|not\s+present|not\s+confirmed|resolved|healed|inactive|precautions?|prevention|screen(?:ing)?|workup|prophylaxis|monitoring))\b/i;
+
+const TRAILING_UNCERTAIN_RE =
+  /^\s*(?:\?|[,;]?\s*(?:unlikely|suspected|possible|probable|questionable|pending\s+confirmation|not\s+confirmed|vs\.?|versus))\b/i;
 
 const MEDICATION_RULES: Array<{ pattern: RegExp; label: string; zCode: string }> = [
   { pattern: /\b(?:insulin|lantus|humalog|novolog|glargine|lispro|aspart|basaglar|tresiba)\b/i, label: 'Long-term insulin therapy', zCode: 'Z79.4' },
@@ -45,32 +54,58 @@ const OASIS_CUES: Array<{ pattern: RegExp; label: string }> = [
 ];
 
 /**
- * Returns the clause immediately preceding `matchStart` on the same line,
- * stopping at sentence boundaries and trailing negation clauses like
- * ", without tunneling or signs of infection" so trailing negatives never
- * wipe out an earlier confirmed diagnosis.
+ * Checks whether the clause surrounding `matchStart..matchEnd` indicates
+ * negation, uncertainty, historical/resolved status, or family history.
+ * Stops at sentence boundaries and trailing negation clauses so
+ * ", without tunneling or signs of infection" never wipes out an earlier
+ * confirmed diagnosis, while comma-lists like "No fever, pneumonia, or sepsis"
+ * are properly rejected.
  */
 export function isPrecededByStatus(
   line: string,
   matchStart: number,
+  matchEnd?: number,
 ): { status: AssertionStatus; reason?: string } {
-  const before = line.slice(Math.max(0, matchStart - 75), matchStart);
-  // Cut at last period/semicolon/colon-break or trailing negation comma clause
-  const segments = before.split(/[.;!?]\s+|,\s*(?=(?:no|without|denies|negative\s+for|free\s+of)\b)/i);
+  const before = line.slice(Math.max(0, matchStart - 95), matchStart);
+  // Sentence-level split (keeps comma-lists inside the same sentence!)
+  const sentenceParts = before.split(/[.;!?]\s+/);
+  const currentSentence = sentenceParts[sentenceParts.length - 1] ?? '';
+
+  // Also check the immediate sub-clause after a trailing negation comma
+  const segments = before.split(/[.;!?]\s+|,\s*(?=(?:no|without|denies|negative\s+for|free\s+of|not)\b)/i);
   const localBefore = segments[segments.length - 1] ?? '';
 
-  if (FAMILY_BEFORE_RE.test(localBefore)) {
+  if (FAMILY_BEFORE_RE.test(localBefore) || /^\s*(?:family\s+(?:history|hx)|fhx?)\s*[:\-]/i.test(currentSentence)) {
     return { status: 'family_history', reason: 'Preceded by family history cue' };
   }
   if (NEGATION_BEFORE_RE.test(localBefore)) {
     return { status: 'negated', reason: 'Preceded by negation cue in same clause' };
   }
-  if (UNCERTAIN_BEFORE_RE.test(localBefore)) {
-    return { status: 'uncertain', reason: 'Uncertain / rule-out language (not codable in home health)' };
+  // Propagate leading negation across comma-separated lists like "No fever, pneumonia, or sepsis"
+  if (
+    LEADING_NEGATION_CLAUSE_RE.test(currentSentence) &&
+    !/\b(?:but|however|except|although|with\s+active)\b/i.test(currentSentence)
+  ) {
+    return { status: 'negated', reason: 'Inside negated list clause' };
+  }
+  if (UNCERTAIN_BEFORE_RE.test(localBefore) || /^\s*(?:rule\s*out|r\/o|differential(?:\s+diagnosis)?|screen(?:ing)?\s+for)\s*[:\-]/i.test(currentSentence)) {
+    return { status: 'uncertain', reason: 'Uncertain / rule-out / screening language (not codable in home health)' };
   }
   if (HISTORICAL_BEFORE_RE.test(localBefore)) {
     return { status: 'historical', reason: 'Historical / resolved condition cue' };
   }
+
+  // Check immediately following status qualifiers when matchEnd is provided
+  if (typeof matchEnd === 'number' && matchEnd >= matchStart) {
+    const after = line.slice(matchEnd, Math.min(line.length, matchEnd + 42));
+    if (TRAILING_NEGATION_RE.test(after)) {
+      return { status: 'negated', reason: 'Followed by negation / non-diagnostic qualifier (e.g., ruled out, negative, precautions)' };
+    }
+    if (TRAILING_UNCERTAIN_RE.test(after)) {
+      return { status: 'uncertain', reason: 'Followed by uncertain qualifier' };
+    }
+  }
+
   return { status: 'active' };
 }
 

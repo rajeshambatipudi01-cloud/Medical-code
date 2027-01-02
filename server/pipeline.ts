@@ -7,6 +7,7 @@ import {
   type CodedDiagnosis,
   type PdgmAnalysis,
 } from './pdgmEngine.ts';
+import { evaluateClientAuditor, type AuditorStatus } from './auditor.ts';
 
 export interface ClinicianQuery {
   id: string;
@@ -31,7 +32,7 @@ export interface PipelineResponse {
   oasisCues: ExtractedEvidence[];
   oasisReadinessScore: number;
   pdgmAnalysis: PdgmAnalysis;
-  auditorStatus: 'ready' | 'review_queries' | 'india_isolation';
+  auditorStatus: AuditorStatus;
   auditorSummary: string;
   fhirBundle: Record<string, unknown>;
 }
@@ -221,19 +222,17 @@ export function runFullCodingPipeline(
     }));
 
   const tabularValidationIssues = index.validateCodeSet(sequenced.map((c) => c.code));
-  const hasExcludes1 = tabularValidationIssues.some((v) => v.severity === 'error');
+  const auditEval = evaluateClientAuditor({
+    jurisdiction: 'US',
+    codes: sequenced,
+    tabularValidationIssues,
+    clinicianQueryCount: clinicianQueries.length,
+    questionableEncounterWarning: pdgm.questionableEncounterWarning,
+    aiResult: null,
+  });
 
-  const auditorStatus: PipelineResponse['auditorStatus'] =
-    clinicianQueries.length > 0 || hasExcludes1 ? 'review_queries' : 'ready';
-
-  const auditorSummary =
-    sequenced.length === 0
-      ? 'No active FY2027 billable diagnoses were matched from the note. Try adding explicit Assessment diagnoses or run AI Evidence Verification.'
-      : hasExcludes1
-        ? `Excludes1 conflict detected in verified code set — review Tabular Rules before sign-off.`
-        : clinicianQueries.length > 0
-          ? `Verified ${sequenced.length} billable FY2027 code${sequenced.length === 1 ? '' : 's'} with ${clinicianQueries.length} specificity quer${clinicianQueries.length === 1 ? 'y' : 'ies'} recommended before sign-off.`
-          : `All ${sequenced.length} billable FY2027 code${sequenced.length === 1 ? '' : 's'} verified against the official CDC reference with zero open specificity queries.`;
+  const auditorStatus: PipelineResponse['auditorStatus'] = auditEval.status;
+  const auditorSummary = auditEval.summary;
 
   return {
     jurisdiction: 'US',

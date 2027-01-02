@@ -3,6 +3,7 @@ import { runFullCodingPipeline } from '../../server/pipeline.ts';
 import { MAX_BULK_CHARTS, runBulkCodingPipeline, type BulkChartInput } from '../../server/bulkPipeline.ts';
 import { runBenchmarkSuite } from '../../server/benchmark.ts';
 import { calculateEmEstimate, type MdmLevel } from '../../server/emCalculator.ts';
+import { computeWorkflowInputKey, evaluateApprovalPolicy, evaluateClientAuditor } from '../../server/auditor.ts';
 
 interface LoadedStaticIndex {
   index: Icd10CmIndexCore;
@@ -137,6 +138,14 @@ export async function handleStaticApi(input: RequestInfo | URL, init: RequestIni
     });
   }
 
+  if (pathname === '/api/workflow/approvals') {
+    return jsonResponse({ approvals: [] });
+  }
+
+  if (pathname.startsWith('/api/workflow/approvals/') || pathname === '/api/workflow/approvals/clear') {
+    return jsonResponse({ ok: true });
+  }
+
   if (pathname === '/api/em') {
     const body = parseJsonBody(init);
     const valid = new Set<MdmLevel>(['straightforward', 'low', 'moderate', 'high']);
@@ -192,6 +201,137 @@ export async function handleStaticApi(input: RequestInfo | URL, init: RequestIni
         pageCount: typeof body.pageCount === 'number' && Number.isFinite(body.pageCount) ? Math.max(1, Math.round(body.pageCount)) : 1,
       }),
     );
+  }
+
+  if (pathname === '/api/workflow/run') {
+    const body = parseJsonBody(init);
+    const noteText = typeof body.noteText === 'string' ? body.noteText : '';
+    if (!noteText.trim()) {
+      return jsonResponse({ error: 'Please enter or upload clinical note text before running the review workflow.' }, 400);
+    }
+    const jurisdiction = body.jurisdiction === 'IN' ? 'IN' : 'US';
+    const serviceDate =
+      typeof body.serviceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.serviceDate)
+        ? body.serviceDate
+        : new Date().toISOString().slice(0, 10);
+    const patientRef = typeof body.patientRef === 'string' ? body.patientRef.slice(0, 60) : 'SYN-CHART';
+    const coding = runFullCodingPipeline(index, {
+      noteText: noteText.slice(0, 150_000),
+      jurisdiction,
+      serviceDate,
+      patientRef,
+      sourceType: body.sourceType === 'pdf' || body.sourceType === 'ocr' ? body.sourceType : 'text',
+      pageCount: typeof body.pageCount === 'number' && Number.isFinite(body.pageCount) ? Math.max(1, Math.round(body.pageCount)) : 1,
+    });
+    const aiAnalysis = {
+      provider: 'gemini' as const,
+      model: 'server-only',
+      status: 'unconfigured' as const,
+      overallVerdict: 'needs_review' as const,
+      summary: 'Cloud Gemini AI requires the full server deployment. Static mode fails closed so unverified results cannot be approved cleanly.',
+      codeVerifications: [],
+      issues: [],
+      suggestions: [],
+      findings: [],
+      limitations: ['Static GitHub Pages mode cannot run server-side Gemini verification.'],
+      elapsedMs: 0,
+    };
+    const clientAudit = evaluateClientAuditor({
+      jurisdiction,
+      codes: coding.codes,
+      tabularValidationIssues: coding.tabularValidationIssues,
+      clinicianQueryCount: coding.clinicianQueries.length,
+      questionableEncounterWarning: coding.pdgmAnalysis.questionableEncounterWarning,
+      aiResult: jurisdiction === 'IN' ? null : aiAnalysis,
+    });
+    const approvalPolicy = evaluateApprovalPolicy({
+      jurisdiction,
+      codes: coding.codes,
+      tabularValidationIssues: coding.tabularValidationIssues,
+      clientAudit,
+    });
+    return jsonResponse({
+      workflowRunId: `wf-static-${Date.now()}`,
+      caseHash: computeWorkflowInputKey({ noteText, jurisdiction, serviceDate }),
+      patientRef,
+      jurisdiction,
+      serviceDate,
+      createdAt: new Date().toISOString(),
+      createdBy: 'local-browser',
+      coding: { ...coding, auditorStatus: clientAudit.status, auditorSummary: clientAudit.summary },
+      aiAnalysis,
+      clientAudit,
+      approvalPolicy,
+    });
+  }
+
+  if (pathname === '/api/workflow/approve') {
+    const body = parseJsonBody(init);
+    const noteText = typeof body.noteText === 'string' ? body.noteText : '';
+    const jurisdiction = body.jurisdiction === 'IN' ? 'IN' : 'US';
+    const serviceDate =
+      typeof body.serviceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.serviceDate)
+        ? body.serviceDate
+        : new Date().toISOString().slice(0, 10);
+    const patientRef = typeof body.patientRef === 'string' ? body.patientRef.slice(0, 60) : 'SYN-CHART';
+    const decision = body.decision;
+    const overrideReason = typeof body.overrideReason === 'string' ? body.overrideReason.trim() : '';
+    if (!noteText.trim()) return jsonResponse({ error: 'Clinical note text is required.' }, 400);
+    const coding = runFullCodingPipeline(index, {
+      noteText: noteText.slice(0, 150_000),
+      jurisdiction,
+      serviceDate,
+      patientRef,
+      sourceType: 'text',
+      pageCount: 1,
+    });
+    const clientAudit = evaluateClientAuditor({
+      jurisdiction,
+      codes: coding.codes,
+      tabularValidationIssues: coding.tabularValidationIssues,
+      clinicianQueryCount: coding.clinicianQueries.length,
+      questionableEncounterWarning: coding.pdgmAnalysis.questionableEncounterWarning,
+      aiResult: jurisdiction === 'IN' ? null : { status: 'unconfigured', codeVerifications: [], issues: [] },
+    });
+    const approvalPolicy = evaluateApprovalPolicy({
+      jurisdiction,
+      codes: coding.codes,
+      tabularValidationIssues: coding.tabularValidationIssues,
+      clientAudit,
+    });
+    if (decision === 'approve') {
+      return jsonResponse({ error: 'Clean approval is unavailable in static mode because server-side Gemini verification cannot run.', clientAudit, approvalPolicy }, 409);
+    }
+    if (decision === 'approve_with_override' && (approvalPolicy.mode === 'hard_blocked' || overrideReason.length < approvalPolicy.minOverrideChars)) {
+      return jsonResponse({ error: 'Provide a valid override rationale (hard coding errors cannot be overridden).', clientAudit, approvalPolicy }, 400);
+    }
+    return jsonResponse({
+      approval: {
+        id: `apr-static-${Date.now()}`,
+        workflowRunId: null,
+        caseHash: computeWorkflowInputKey({ noteText, jurisdiction, serviceDate }),
+        patientRef,
+        serviceDate,
+        jurisdiction,
+        outcome: decision === 'reject' ? 'rejected' : 'approved_with_override',
+        auditorStatus: clientAudit.status,
+        aiStatus: 'unconfigured',
+        aiModel: 'server-only',
+        candidateCoverage: null,
+        overrideReason: overrideReason || undefined,
+        blockerReasons: clientAudit.reasons,
+        primaryCode: coding.pdgmAnalysis.primaryCode,
+        clinicalGroup: coding.pdgmAnalysis.clinicalGroup,
+        codeCount: coding.codes.length,
+        queryCount: coding.clinicianQueries.length,
+        codes: coding.codes,
+        approvedBy: 'local-browser',
+        signedAt: new Date().toISOString(),
+        noteExcerpt: noteText.trim().slice(0, 200),
+      },
+      clientAudit,
+      approvalPolicy,
+    }, 201);
   }
 
   if (pathname === '/api/code/bulk') {

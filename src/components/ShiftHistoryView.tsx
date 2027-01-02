@@ -57,13 +57,19 @@ export function ShiftHistoryView({ reviews, onRemove, onClearAll }: ShiftHistory
   };
 
   const exportSummaryCsv = () => {
-    const headers = ['Signed At', 'Chart ID', 'Service Date', 'Jurisdiction', 'M1021 Primary', 'PDGM Group', 'Code Count', 'Codes', 'Queries'];
+    const headers = ['Signed At', 'Chart ID', 'Service Date', 'Jurisdiction', 'Outcome', 'Approved By', 'Auditor Status', 'AI Status', 'Case Hash', 'Override Reason', 'M1021 Primary', 'PDGM Group', 'Code Count', 'Codes', 'Queries'];
     const rows = filtered.map((r) =>
       [
         r.signedAt,
         r.patientRef,
         r.serviceDate,
         r.jurisdiction,
+        r.outcome ?? 'legacy_local',
+        r.approvedBy ?? '',
+        r.auditorStatus ?? '',
+        r.aiStatus ?? '',
+        r.caseHash ?? '',
+        r.overrideReason ?? '',
         r.primaryCode ?? '',
         r.clinicalGroup,
         r.codeCount,
@@ -111,7 +117,7 @@ export function ShiftHistoryView({ reviews, onRemove, onClearAll }: ShiftHistory
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-ink">Signed-Off Shift History</h1>
           <p className="mt-1 text-sm text-ink-muted tabular-nums">
-            {reviews.length} signed chart{reviews.length === 1 ? '' : 's'} stored locally in this browser
+            {reviews.length} decision{reviews.length === 1 ? '' : 's'} · server audit trail synced with browser cache
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -257,6 +263,23 @@ export function ShiftHistoryView({ reviews, onRemove, onClearAll }: ShiftHistory
                         {r.primaryCode ?? '—'}
                       </span>
                       <span className="text-xs text-ink-secondary">{r.clinicalGroup}</span>
+                      {r.outcome && (
+                        <span
+                          className={`text-[11px] font-semibold ${
+                            r.outcome === 'approved'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : r.outcome === 'rejected'
+                                ? 'text-red-700 dark:text-red-400'
+                                : 'text-amber-700 dark:text-amber-400'
+                          }`}
+                        >
+                          {r.outcome === 'approved'
+                            ? 'Approved'
+                            : r.outcome === 'rejected'
+                              ? 'Rejected'
+                              : 'Override'}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-0.5 text-xs text-ink-muted tabular-nums">
                       Service {r.serviceDate}
@@ -266,6 +289,12 @@ export function ShiftHistoryView({ reviews, onRemove, onClearAll }: ShiftHistory
                       {r.codeCount} codes
                       <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
                       {r.queryCount} queries
+                      {r.approvedBy && (
+                        <>
+                          <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
+                          <span>by {r.approvedBy}</span>
+                        </>
+                      )}
                     </p>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -303,6 +332,26 @@ export function ShiftHistoryView({ reviews, onRemove, onClearAll }: ShiftHistory
                       </div>
                     ) : (
                       <p className="text-ink-muted">No US codes attached (India isolation review).</p>
+                    )}
+                    {(r.auditorStatus || r.aiStatus || r.caseHash) && (
+                      <p className="text-ink-muted font-mono text-[11px]">
+                        {r.auditorStatus ? `Auditor: ${r.auditorStatus}` : ''}
+                        {r.aiStatus ? ` · AI: ${r.aiStatus}` : ''}
+                        {r.candidateCoverage ? ` (${r.candidateCoverage.verifiedCount}/${r.candidateCoverage.expectedCount} checked)` : ''}
+                        {r.caseHash ? ` · Hash: ${r.caseHash.slice(0, 12)}` : ''}
+                      </p>
+                    )}
+                    {r.overrideReason && (
+                      <p className="text-amber-800 dark:text-amber-300">
+                        <span className="font-semibold">Override rationale: </span>
+                        {r.overrideReason}
+                      </p>
+                    )}
+                    {r.reviewerNotes && (
+                      <p className="text-ink-secondary">
+                        <span className="font-semibold">Reviewer notes: </span>
+                        {r.reviewerNotes}
+                      </p>
                     )}
                     <p className="text-ink-muted">Excerpt: {r.noteExcerpt}...</p>
                   </div>

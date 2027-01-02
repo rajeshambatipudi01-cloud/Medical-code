@@ -1,5 +1,10 @@
 import { GoogleGenAI } from '@google/genai';
 import type { Icd10CmIndexCore, TabularValidationIssue } from './icdIndexCore.ts';
+import {
+  reconcileCandidateVerifications,
+  type AiCandidateCoverage,
+  type AiVerificationVerdict,
+} from './auditor.ts';
 
 export interface AiClinicalFinding {
   concept: string;
@@ -13,7 +18,7 @@ export interface AiClinicalFinding {
 
 export interface AiCodeVerification {
   code: string;
-  verdict: 'supported' | 'needs_specificity' | 'questionable' | 'unsupported';
+  verdict: AiVerificationVerdict;
   reason: string;
   evidenceQuote: string;
   suggestion: string;
@@ -47,6 +52,7 @@ export interface AiClinicalAnalysis {
   overallVerdict?: 'aligned' | 'needs_review' | 'issues_found';
   summary?: string;
   codeVerifications?: AiCodeVerification[];
+  candidateCoverage?: AiCandidateCoverage;
   issues?: AiAuditIssue[];
   suggestions?: AiAuditSuggestion[];
   findings: AiClinicalFinding[];
@@ -371,7 +377,7 @@ export async function analyzeClinicalDocumentWithAi(
       ? 'Jurisdiction is INDIA (WHO ICD-11 MMS). Do NOT suggest or assign US ICD-10-CM billing codes.'
       : 'Jurisdiction is US (CDC FY2027 ICD-10-CM, PDGM/OASIS home health).',
     'Review the supplied synthetic clinical note together with the locally assigned codes and Tabular XML issues.',
-    '1) In code_verifications, verify EVERY locally assigned code as supported, needs_specificity, questionable, or unsupported using ONLY facts verbatim in the note.',
+    `1) In code_verifications, you MUST return EXACTLY ONE entry for EVERY single code in LOCALLY ASSIGNED CODES (${localCodes.length > 0 ? localCodes.length : 'all'} candidate code(s) — no omissions and no duplicates). Verify each as supported, needs_specificity, questionable, or unsupported using ONLY facts verbatim in the note.`,
     '2) In issues, surface concrete problems: missing documented conditions, unspecified codes that could be more specific, M1021 sequencing/PDGM risks, Excludes1/rule conflicts, negation/historical traps, or documentation gaps.',
     '3) In suggestions, provide concise actionable steps and ready-to-send clinician query drafts. Only populate suggested_code when an exact ICD-10-CM code is appropriate for US mode (never invent codes; leave blank if uncertain or in IN mode).',
     '4) In findings, extract key active, negated, historical, uncertain, symptom, and medication concepts with exact verbatim quotes.',
@@ -427,7 +433,7 @@ export async function analyzeClinicalDocumentWithAi(
       : 'needs_review';
     const summary = typeof parsed.summary === 'string' ? parsed.summary.trim().slice(0, 1200) : '';
 
-    const codeVerifications: AiCodeVerification[] = Array.isArray(parsed.code_verifications)
+    const rawVerifications: AiCodeVerification[] = Array.isArray(parsed.code_verifications)
       ? parsed.code_verifications
           .slice(0, 60)
           .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
@@ -440,6 +446,24 @@ export async function analyzeClinicalDocumentWithAi(
             suggestion: typeof v.suggestion === 'string' ? v.suggestion.trim() : '',
           }))
       : [];
+
+    const expectedCandidateCodes = localCodes.map((c) => c.code);
+    const reconciled =
+      expectedCandidateCodes.length > 0
+        ? reconcileCandidateVerifications(expectedCandidateCodes, rawVerifications)
+        : { verifications: rawVerifications, coverage: undefined };
+    const codeVerifications = reconciled.verifications;
+    const candidateCoverage = reconciled.coverage;
+
+    // Never allow Gemini to claim 'aligned' if any candidate code is missing, unsupported, questionable, or needs specificity
+    const adjustedOverallVerdict: AiClinicalAnalysis['overallVerdict'] =
+      candidateCoverage && (candidateCoverage.missingCodes.length > 0 || candidateCoverage.unsupportedCount > 0)
+        ? 'issues_found'
+        : candidateCoverage && candidateCoverage.needsReviewCount > 0
+          ? overallVerdict === 'issues_found'
+            ? 'issues_found'
+            : 'needs_review'
+          : overallVerdict;
 
     const issues: AiAuditIssue[] = Array.isArray(parsed.issues)
       ? parsed.issues
@@ -528,15 +552,17 @@ export async function analyzeClinicalDocumentWithAi(
       provider: 'gemini',
       model,
       status: 'completed',
-      overallVerdict,
+      overallVerdict: adjustedOverallVerdict,
       summary,
       codeVerifications,
+      candidateCoverage,
       issues,
       suggestions,
       findings: markLocalCoverage(findings, localDescriptions),
       elapsedMs: Date.now() - t0,
       limitations: [
-        'AI audits assist human review. Every suggested code is cross-checked against the official CDC FY2027 index; verify final billing codes before submission.',
+        'AI audits assist human review. Every candidate code is reconciled 1:1 against Gemini verification and fail-closed if missing or unsupported.',
+        'Every suggested code is cross-checked against the official CDC FY2027 index; verify final billing codes before submission.',
         'Use synthetic or de-identified text unless an approved compliance agreement covers cloud processing.',
       ],
     };

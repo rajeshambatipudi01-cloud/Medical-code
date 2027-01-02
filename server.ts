@@ -12,6 +12,12 @@ import type { TabularValidationIssue } from './server/icdIndexCore.ts';
 import { AuthManager } from './server/auth.ts';
 import { calculateEmEstimate, type MdmLevel } from './server/emCalculator.ts';
 import { fetchWhoAccessToken, fetchWhoEntityDetails, getWhoClientConfig, isWhoOauthConfigured } from './server/whoIcd11.ts';
+import {
+  WorkflowStore,
+  executeReviewWorkflow,
+  submitWorkflowApproval,
+  type ApprovalDecision,
+} from './server/workflowStore.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -26,6 +32,7 @@ async function startServer() {
   const dataDir = path.join(rootDir, 'data');
   const icdIndex = new Icd10CmIndex(dataDir);
   const auth = new AuthManager(dataDir);
+  const workflowStore = new WorkflowStore(dataDir);
   console.log(
     `Loaded ${icdIndex.totalRecords.toLocaleString()} official FY2027 ICD-10-CM records (${icdIndex.billableRecords.toLocaleString()} billable, ${icdIndex.rulesCount.toLocaleString()} rules) in ${Date.now() - t0}ms`,
   );
@@ -221,6 +228,121 @@ async function startServer() {
     });
 
     res.json(runBulkCodingPipeline(icdIndex, items, { jurisdiction, defaultServiceDate }));
+  });
+
+  // --- Unified 4-Stage Workflow Endpoints (Local Coding → Gemini Verify → Fail-Closed Auditor → Human Approval) ---
+  app.post('/api/workflow/run', auth.requireAuth, async (req, res) => {
+    const session = (req as express.Request & { authSession?: { username: string } }).authSession;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const noteText = typeof body.noteText === 'string' ? body.noteText : '';
+    const jurisdiction = body.jurisdiction === 'IN' ? 'IN' : 'US';
+    const serviceDate =
+      typeof body.serviceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.serviceDate)
+        ? body.serviceDate
+        : new Date().toISOString().slice(0, 10);
+    const patientRef = typeof body.patientRef === 'string' ? body.patientRef.slice(0, 60) : 'SYN-CHART';
+    const sourceType = body.sourceType === 'pdf' || body.sourceType === 'ocr' ? body.sourceType : 'text';
+    const pageCount =
+      typeof body.pageCount === 'number' && Number.isFinite(body.pageCount)
+        ? Math.max(1, Math.min(200, Math.round(body.pageCount)))
+        : 1;
+
+    if (!noteText.trim()) {
+      res.status(400).json({ error: 'Please enter or upload clinical note text before running the review workflow.' });
+      return;
+    }
+
+    const run = await executeReviewWorkflow(icdIndex, workflowStore, {
+      noteText: noteText.slice(0, 150_000),
+      jurisdiction,
+      serviceDate,
+      patientRef,
+      sourceType,
+      pageCount,
+      createdBy: session?.username ?? 'coder',
+    });
+    res.json(run);
+  });
+
+  app.post('/api/workflow/approve', auth.requireAuth, (req, res) => {
+    const session = (req as express.Request & { authSession?: { username: string } }).authSession;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const noteText = typeof body.noteText === 'string' ? body.noteText : '';
+    const jurisdiction = body.jurisdiction === 'IN' ? 'IN' : 'US';
+    const serviceDate =
+      typeof body.serviceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.serviceDate)
+        ? body.serviceDate
+        : new Date().toISOString().slice(0, 10);
+    const patientRef = typeof body.patientRef === 'string' ? body.patientRef.slice(0, 60) : 'SYN-CHART';
+    const sourceType = body.sourceType === 'pdf' || body.sourceType === 'ocr' ? body.sourceType : 'text';
+    const pageCount =
+      typeof body.pageCount === 'number' && Number.isFinite(body.pageCount)
+        ? Math.max(1, Math.min(200, Math.round(body.pageCount)))
+        : 1;
+    const workflowRunId = typeof body.workflowRunId === 'string' && body.workflowRunId.trim() ? body.workflowRunId.trim() : undefined;
+    const rawDecision = body.decision;
+    const decision: ApprovalDecision | null =
+      rawDecision === 'approve' || rawDecision === 'approve_with_override' || rawDecision === 'reject'
+        ? rawDecision
+        : null;
+    const overrideReason = typeof body.overrideReason === 'string' ? body.overrideReason : undefined;
+    const reviewerNotes = typeof body.reviewerNotes === 'string' ? body.reviewerNotes : undefined;
+
+    if (!noteText.trim()) {
+      res.status(400).json({ error: 'Clinical note text is required to record human approval.' });
+      return;
+    }
+    if (!decision) {
+      res.status(400).json({ error: 'Invalid approval decision. Expected approve, approve_with_override, or reject.' });
+      return;
+    }
+
+    const outcome = submitWorkflowApproval(icdIndex, workflowStore, {
+      workflowRunId,
+      noteText: noteText.slice(0, 150_000),
+      jurisdiction,
+      serviceDate,
+      patientRef,
+      sourceType,
+      pageCount,
+      decision,
+      overrideReason,
+      reviewerNotes,
+      approvedBy: session?.username ?? 'coder',
+    });
+
+    if (!outcome.ok) {
+      res.status(outcome.httpStatus).json({
+        error: outcome.error,
+        clientAudit: outcome.clientAudit,
+        approvalPolicy: outcome.approvalPolicy,
+      });
+      return;
+    }
+
+    res.status(outcome.httpStatus).json({
+      approval: outcome.approval,
+      clientAudit: outcome.clientAudit,
+      approvalPolicy: outcome.approvalPolicy,
+    });
+  });
+
+  app.get('/api/workflow/approvals', auth.requireAuth, (_req, res) => {
+    res.json({ approvals: workflowStore.listApprovals() });
+  });
+
+  app.delete('/api/workflow/approvals/:id', auth.requireAuth, (req, res) => {
+    const id = String(req.params.id ?? '');
+    if (!id || !workflowStore.deleteApproval(id)) {
+      res.status(404).json({ error: 'Approval record not found.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/workflow/approvals/clear', auth.requireAuth, (_req, res) => {
+    workflowStore.clearApprovals();
+    res.json({ ok: true });
   });
 
   app.post('/api/ai/analyze', auth.requireAuth, async (req, res) => {
