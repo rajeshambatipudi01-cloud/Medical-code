@@ -139,6 +139,8 @@ const HISTORICAL_CUES = [
   /\bprior\b/,
   /\bresolved\b/,
   /\bremote history\b/,
+  /\bfamily history of\b/,
+  /\bfamily hx of\b/,
 ];
 
 // ICD-10-CM Section IV.H (Outpatient / Home Health): never code probable, suspected,
