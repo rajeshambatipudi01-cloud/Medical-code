@@ -6,7 +6,7 @@ test('extracts CKD stage 3b as a specific diagnosis candidate', () => {
   const note = [
     'Relevant medical history',
     'Chronic kidney disease stage 3b. Active diagnosis.',
-  ].join('\\n');
+  ].join('\n');
   const evidence = extractEvidenceFromText(note).filter((item) => item.category === 'condition_candidate');
   assert.ok(evidence.some((item) => item.candidate_text.toLowerCase() === 'chronic kidney disease stage 3b'));
   assert.ok(!evidence.some((item) => item.candidate_text.toLowerCase() === 'chronic kidney disease stage 3'));
