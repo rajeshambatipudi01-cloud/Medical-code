@@ -1,6 +1,7 @@
 export type NavSection =
   | 'coder'
   | 'explorer'
+  | 'icd11'
   | 'batch'
   | 'playbook'
   | 'history'
@@ -219,4 +220,14 @@ export interface EmResult {
   timeLevel: MdmLevel | null;
   rationale: string;
   homeHealthNote: string;
+}
+
+export interface WhoClientConfig {
+  apiServerUrl: string;
+  apiSecured: boolean;
+  mode: 'production_oauth' | 'custom_container' | 'developer_test';
+  releaseId: string;
+  linearization: string;
+  oauthConfigured: boolean;
+  warning?: string;
 }

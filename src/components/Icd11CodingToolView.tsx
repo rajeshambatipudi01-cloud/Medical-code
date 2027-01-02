@@ -1,0 +1,378 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { BookmarkPlus, Check, Copy, Download, ExternalLink, Search, Trash2, X } from 'lucide-react';
+import * as ECT from '@whoicd/icd11ect';
+import '@whoicd/icd11ect/style.css';
+import type { PlaybookEntry, WhoClientConfig } from '../types.ts';
+import { authFetch } from '../lib/authFetch.ts';
+import { downloadTextFile, escapeCsvCell } from '../lib/exportUtils.ts';
+
+interface Icd11CodingToolViewProps {
+  onAddPlaybook: (entry: PlaybookEntry) => void;
+}
+
+interface SelectedIcd11Item {
+  id: string;
+  code: string;
+  title: string;
+  linearizationUri: string;
+  foundationUri: string;
+  selectedText: string;
+  selectedAt: string;
+}
+
+const INO = '1';
+const RELEASES = ['2026-01', '2025-01', '2024-01'];
+const LANGUAGES = [
+  { code: 'en', label: 'English' },
+  { code: 'es', label: 'Español' },
+  { code: 'fr', label: 'Français' },
+  { code: 'pt', label: 'Português' },
+  { code: 'de', label: 'Deutsch' },
+  { code: 'ar', label: 'العربية' },
+  { code: 'zh', label: '中文' },
+  { code: 'ru', label: 'Русский' },
+];
+
+export function Icd11CodingToolView({ onAddPlaybook }: Icd11CodingToolViewProps) {
+  const [config, setConfig] = useState<WhoClientConfig | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [releaseId, setReleaseId] = useState('2026-01');
+  const [language, setLanguage] = useState('en');
+  const [postcoordination, setPostcoordination] = useState(true);
+  const [selected, setSelected] = useState<SelectedIcd11Item[]>([]);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [ectReady, setEctReady] = useState(false);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const initializedKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    authFetch('/api/who/config')
+      .then(async (r) => {
+        if (!r.ok) throw new Error('Unable to load WHO ICD-11 configuration.');
+        return (await r.json()) as WhoClientConfig;
+      })
+      .then((cfg) => {
+        if (!active) return;
+        setConfig(cfg);
+        setReleaseId(cfg.releaseId || '2026-01');
+      })
+      .catch((err) => {
+        if (!active) return;
+        setLoadError(err instanceof Error ? err.message : 'Unable to load WHO ICD-11 configuration.');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!config) return;
+    const key = `${config.apiServerUrl}|${config.apiSecured}|${releaseId}|${language}|${postcoordination}`;
+    if (initializedKeyRef.current === key) return;
+    initializedKeyRef.current = key;
+
+    try {
+      ECT.Handler.configure(
+        {
+          apiServerUrl: config.apiServerUrl,
+          apiSecured: config.apiSecured,
+          icdMinorVersion: releaseId,
+          icdLinearization: config.linearization || 'mms',
+          language,
+          popupMode: false,
+          includePostcoordination: postcoordination,
+          flexisearchAvailable: true,
+          wordsAvailable: true,
+          searchByCodeOrURI: true,
+          height: '520px',
+          enableKeyboardShortcuts: true,
+        },
+        {
+          getNewTokenFunction: async () => {
+            if (!config.apiSecured) return null;
+            try {
+              const resp = await authFetch('/api/who/token');
+              if (!resp.ok) return null;
+              const data = (await resp.json()) as { token?: string };
+              return data.token ?? null;
+            } catch {
+              return null;
+            }
+          },
+          selectedEntityFunction: (entity: {
+            code?: string;
+            title?: string;
+            bestMatchText?: string;
+            selectedText?: string;
+            linearizationUri?: string;
+            foundationUri?: string;
+            uri?: string;
+          }) => {
+            const code = String(entity.code ?? '').trim();
+            const title = String(entity.title ?? entity.bestMatchText ?? entity.selectedText ?? '').trim();
+            if (!code && !title) return;
+            const item: SelectedIcd11Item = {
+              id: `icd11-${code || Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+              code: code || 'Post-coord',
+              title: title || 'Selected ICD-11 entity',
+              linearizationUri: String(entity.linearizationUri ?? entity.uri ?? ''),
+              foundationUri: String(entity.foundationUri ?? ''),
+              selectedText: String(entity.selectedText ?? entity.bestMatchText ?? ''),
+              selectedAt: new Date().toISOString(),
+            };
+            setSelected((prev) => {
+              if (item.code !== 'Post-coord' && prev.some((p) => p.code === item.code && p.title === item.title)) {
+                return prev;
+              }
+              return [item, ...prev];
+            });
+          },
+        },
+      );
+      ECT.Handler.bind(INO);
+      setEctReady(true);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Unable to initialize WHO Embedded Coding Tool.');
+    }
+  }, [config, releaseId, language, postcoordination]);
+
+  const handleClearSearch = () => {
+    try {
+      ECT.Handler.clear(INO);
+    } catch {
+      // ignore
+    }
+    if (inputRef.current) inputRef.current.value = '';
+    inputRef.current?.focus();
+  };
+
+  const handleCopy = async (id: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1500);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleExportCsv = () => {
+    if (selected.length === 0) return;
+    const headers = ['ICD-11 Code', 'Title', 'Release', 'Language', 'Linearization URI', 'Foundation URI'];
+    const rows = selected.map((s) =>
+      [s.code, s.title, releaseId, language, s.linearizationUri, s.foundationUri]
+        .map(escapeCsvCell)
+        .join(','),
+    );
+    downloadTextFile(`who-icd11-${releaseId}-codes.csv`, [headers.map(escapeCsvCell).join(','), ...rows].join('\n'), 'text/csv;charset=utf-8');
+  };
+
+  const modeLabel =
+    config?.mode === 'production_oauth'
+      ? 'Production OAuth (id.who.int)'
+      : config?.mode === 'custom_container'
+        ? 'Custom ICD-API container'
+        : 'WHO developer test server';
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-4">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-ink">WHO ICD-11 Embedded Coding Tool</h1>
+          <p className="mt-1 text-sm text-ink-muted">
+            Official <span className="font-mono">@whoicd/icd11ect</span> v1.8 search and post-coordination tool
+            <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
+            Release {releaseId} MMS
+            {config && (
+              <>
+                <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
+                <span>{modeLabel}</span>
+              </>
+            )}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={releaseId}
+            onChange={(e) => setReleaseId(e.target.value)}
+            aria-label="ICD-11 release version"
+            className="rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink focus:border-accent"
+          >
+            {RELEASES.map((r) => (
+              <option key={r} value={r}>Release {r}</option>
+            ))}
+          </select>
+
+          <select
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            aria-label="ICD-11 language"
+            className="rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink focus:border-accent"
+          >
+            {LANGUAGES.map((l) => (
+              <option key={l.code} value={l.code}>{l.label}</option>
+            ))}
+          </select>
+
+          <label className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink-secondary cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={postcoordination}
+              onChange={(e) => setPostcoordination(e.target.checked)}
+              className="accent-[var(--accent-primary)]"
+            />
+            Post-coordination
+          </label>
+        </div>
+      </div>
+
+      {config?.mode === 'developer_test' && (
+        <div className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+          Using WHO’s public developer test server for non-production exploration. For production cloud access, add <span className="font-mono">WHO_ICD_CLIENT_ID</span> and <span className="font-mono">WHO_ICD_CLIENT_SECRET</span> in <strong>Settings → Secrets</strong> (or point <span className="font-mono">WHO_ICD_BASE_URL</span> to a local ICD-API container).
+        </div>
+      )}
+
+      {config?.warning && (
+        <div className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+          {config.warning}
+        </div>
+      )}
+
+      {loadError && (
+        <div className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 px-4 py-3 text-sm text-red-800 dark:text-red-200">
+          {loadError}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        {/* Left: Official WHO Embedded Coding Tool */}
+        <section className="xl:col-span-8 rounded-xl border border-line bg-surface p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+              <input
+                ref={inputRef}
+                type="text"
+                className="ctw-input w-full rounded-lg border border-line bg-canvas pl-9 pr-3 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent"
+                autoComplete="off"
+                data-ctw-ino={INO}
+                placeholder="Search WHO ICD-11 (e.g., type 2 diabetes mellitus, pressure ulcer, hypertension)..."
+              />
+            </div>
+            <button
+              type="button"
+              onClick={handleClearSearch}
+              className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-3 py-2.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+              Clear
+            </button>
+          </div>
+
+          {!ectReady && !loadError && (
+            <p className="py-6 text-center text-xs text-ink-muted">Connecting to WHO ICD-11 Coding Tool...</p>
+          )}
+
+          {/* WHO Embedded Coding Tool results container (kept in light surface for official WHO widget contrast) */}
+          <div
+            className="ctw-window rounded-lg border border-line bg-white text-slate-900 min-h-[420px] overflow-auto"
+            data-ctw-ino={INO}
+          />
+        </section>
+
+        {/* Right: Selected ICD-11 Entities */}
+        <aside className="xl:col-span-4 rounded-xl border border-line bg-surface">
+          <div className="flex items-center justify-between border-b border-line px-4 py-3">
+            <span className="text-sm font-semibold text-ink tabular-nums">Selected ICD-11 ({selected.length})</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                disabled={selected.length === 0}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-40 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelected([])}
+                disabled={selected.length === 0}
+                className="rounded-md px-2 py-1 text-xs font-medium text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-40 cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+
+          <div className="divide-y divide-line">
+            {selected.length === 0 ? (
+              <div className="p-8 text-center text-xs text-ink-muted leading-relaxed">
+                Search for a diagnosis on the left and click any result to add its ICD-11 code, title, and Foundation URI here. Codes remain separate from US FY2027 ICD-10-CM billing.
+              </div>
+            ) : (
+              selected.map((item) => (
+                <div key={item.id} className="p-4 space-y-2 hover:bg-surface-muted/40">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-mono text-sm font-semibold text-ink tabular-nums">{item.code}</p>
+                      <p className="mt-0.5 text-xs text-ink-secondary leading-snug">{item.title}</p>
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy(item.id, item.code)}
+                        aria-label={`Copy ${item.code}`}
+                        className="rounded p-1 text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
+                      >
+                        {copiedId === item.id ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAddPlaybook({
+                            id: `pb-icd11-${item.code}`,
+                            code: `ICD-11: ${item.code}`,
+                            description: item.title,
+                            tip: `WHO ICD-11 ${releaseId} MMS${item.linearizationUri ? ` · ${item.linearizationUri}` : ''}`,
+                            createdAt: new Date().toISOString(),
+                          })
+                        }
+                        aria-label={`Save ${item.code} to Playbook`}
+                        className="rounded p-1 text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
+                      >
+                        <BookmarkPlus className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelected((prev) => prev.filter((x) => x.id !== item.id))}
+                        aria-label={`Remove ${item.code}`}
+                        className="rounded p-1 text-ink-muted hover:bg-surface-muted hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {item.linearizationUri && /^https?:\/\//i.test(item.linearizationUri) && (
+                    <a
+                      href={item.linearizationUri}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-mono text-[11px] text-accent-ink hover:underline truncate max-w-full"
+                    >
+                      <ExternalLink className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{item.linearizationUri}</span>
+                    </a>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

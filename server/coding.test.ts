@@ -147,3 +147,39 @@ test('AuthManager persists salted scrypt credentials and locks first-run setup o
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('WHO ICD-11 config validates base URLs and selects test vs OAuth mode safely', async () => {
+  const { getWhoClientConfig, validateWhoBaseUrl } = await import('./whoIcd11.ts');
+  assert.equal(validateWhoBaseUrl('javascript:alert(1)'), null);
+  assert.equal(validateWhoBaseUrl('http://169.254.169.254/latest/meta-data'), null);
+  assert.equal(validateWhoBaseUrl('https://id.who.int/'), 'https://id.who.int');
+
+  const prevId = process.env.WHO_ICD_CLIENT_ID;
+  const prevSecret = process.env.WHO_ICD_CLIENT_SECRET;
+  const prevBase = process.env.WHO_ICD_BASE_URL;
+  delete process.env.WHO_ICD_CLIENT_ID;
+  delete process.env.WHO_ICD_CLIENT_SECRET;
+  delete process.env.WHO_ICD_BASE_URL;
+  try {
+    const devCfg = getWhoClientConfig();
+    assert.equal(devCfg.mode, 'developer_test');
+    assert.equal(devCfg.apiSecured, false);
+    assert.equal(devCfg.releaseId, '2026-01');
+
+    process.env.WHO_ICD_CLIENT_ID = 'demo-id';
+    process.env.WHO_ICD_CLIENT_SECRET = 'demo-secret';
+    const prodCfg = getWhoClientConfig();
+    assert.equal(prodCfg.mode, 'production_oauth');
+    assert.equal(prodCfg.apiSecured, true);
+    assert.equal(prodCfg.apiServerUrl, 'https://id.who.int');
+
+    process.env.WHO_ICD_BASE_URL = 'http://169.254.169.254/bad';
+    const blocked = getWhoClientConfig();
+    assert.equal(blocked.apiServerUrl, 'https://id.who.int');
+    assert.ok(blocked.warning);
+  } finally {
+    if (prevId !== undefined) process.env.WHO_ICD_CLIENT_ID = prevId; else delete process.env.WHO_ICD_CLIENT_ID;
+    if (prevSecret !== undefined) process.env.WHO_ICD_CLIENT_SECRET = prevSecret; else delete process.env.WHO_ICD_CLIENT_SECRET;
+    if (prevBase !== undefined) process.env.WHO_ICD_BASE_URL = prevBase; else delete process.env.WHO_ICD_BASE_URL;
+  }
+});

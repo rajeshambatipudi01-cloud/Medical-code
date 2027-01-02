@@ -9,6 +9,7 @@ import { runBenchmarkSuite } from './server/benchmark.ts';
 import { analyzeClinicalDocumentWithAi } from './server/clinicalAi.ts';
 import { AuthManager } from './server/auth.ts';
 import { calculateEmEstimate, type MdmLevel } from './server/emCalculator.ts';
+import { fetchWhoAccessToken, getWhoClientConfig } from './server/whoIcd11.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -225,6 +226,23 @@ async function startServer() {
         : undefined;
 
     res.json(calculateEmEstimate({ patientType, problems, data, risk, totalMinutes }));
+  });
+
+  // --- WHO ICD-11 Embedded Coding Tool Config & OAuth Token Proxy ---
+  app.get('/api/who/config', auth.requireAuth, (_req, res) => {
+    res.json(getWhoClientConfig());
+  });
+
+  app.get('/api/who/token', auth.requireAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const token = await fetchWhoAccessToken();
+      res.json({ token });
+    } catch (err) {
+      res.status(503).json({
+        error: err instanceof Error ? err.message : 'Unable to obtain WHO ICD-11 access token.',
+      });
+    }
   });
 
   // Static vs Vite dev middleware

@@ -4,6 +4,7 @@ import {
   Bookmark,
   Calculator,
   FileSearch,
+  Globe,
   History,
   Layers,
   Menu,
@@ -16,6 +17,7 @@ import {
 import type { AppMeta, AuthStatus, NavSection, PlaybookEntry, SignedReview } from './types.ts';
 import { AutoCoderView } from './components/AutoCoderView.tsx';
 import { CodeExplorerView } from './components/CodeExplorerView.tsx';
+import { Icd11CodingToolView } from './components/Icd11CodingToolView.tsx';
 import { BatchQueueView } from './components/BatchQueueView.tsx';
 import { PlaybookView } from './components/PlaybookView.tsx';
 import { ShiftHistoryView } from './components/ShiftHistoryView.tsx';
@@ -23,7 +25,7 @@ import { EmCalculatorView } from './components/EmCalculatorView.tsx';
 import { AccuracyLabView } from './components/AccuracyLabView.tsx';
 import { LoginGate } from './components/LoginGate.tsx';
 import { AccountModal } from './components/AccountModal.tsx';
-import { authFetch, setUnauthorizedHandler } from './lib/authFetch.ts';
+import { IS_STATIC_MODE, authFetch, setUnauthorizedHandler } from './lib/authFetch.ts';
 import {
   loadInitialTheme,
   loadPlaybook,
@@ -36,6 +38,7 @@ import {
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'coder', label: 'Auto-Coder', icon: Stethoscope },
   { id: 'explorer', label: 'Code Explorer', icon: FileSearch },
+  { id: 'icd11', label: 'WHO ICD-11', icon: Globe },
   { id: 'batch', label: 'Batch Queue', icon: Layers },
   { id: 'playbook', label: 'Playbook', icon: Bookmark },
   { id: 'history', label: 'Shift History', icon: History },
@@ -64,6 +67,18 @@ export default function App() {
   }, [theme]);
 
   const checkSession = async () => {
+    if (IS_STATIC_MODE) {
+      setAuthStatus({
+        authenticated: true,
+        setupRequired: false,
+        envConfigured: false,
+        username: 'local-browser',
+        expiresAt: null,
+        minPasswordLength: 12,
+      });
+      setAuthChecking(false);
+      return;
+    }
     setAuthChecking(true);
     try {
       const resp = await fetch('/api/auth/me', { credentials: 'include' });
@@ -99,6 +114,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (IS_STATIC_MODE) return;
     setUnauthorizedHandler(() => {
       setAuthStatus((prev) =>
         prev ? { ...prev, authenticated: false, username: null, expiresAt: null } : null,
@@ -238,14 +254,18 @@ export default function App() {
               {(meta?.totalRecords ?? 98403).toLocaleString()} codes · {(meta?.codesWithRules ?? 10100).toLocaleString()} rules
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setAccountOpen(true)}
-            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink transition-colors cursor-pointer"
-          >
-            <User className="h-4 w-4 shrink-0" />
-            <span className="truncate">{authStatus.username ?? 'admin'} · Account</span>
-          </button>
+          {IS_STATIC_MODE ? (
+            <p className="px-1 text-[11px] text-ink-muted">Static browser mode</p>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setAccountOpen(true)}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink transition-colors cursor-pointer"
+            >
+              <User className="h-4 w-4 shrink-0" />
+              <span className="truncate">{authStatus.username ?? 'admin'} · Account</span>
+            </button>
+          )}
         </div>
       </aside>
 
@@ -288,17 +308,21 @@ export default function App() {
               })}
             </nav>
             <div className="border-t border-line p-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setAccountOpen(true);
-                }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted cursor-pointer"
-              >
-                <User className="h-4 w-4 shrink-0" />
-                <span className="truncate">{authStatus.username ?? 'admin'} · Account</span>
-              </button>
+              {IS_STATIC_MODE ? (
+                <p className="px-2 text-xs text-ink-muted">Static browser mode</p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setAccountOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted cursor-pointer"
+                >
+                  <User className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{authStatus.username ?? 'admin'} · Account</span>
+                </button>
+              )}
             </div>
           </aside>
         </div>
@@ -332,13 +356,15 @@ export default function App() {
             >
               {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
             </button>
-            <button
-              type="button"
-              onClick={() => (active === 'coder' ? setAccountOpen(true) : setActive('coder'))}
-              className="rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {active === 'coder' ? 'Account' : 'New Chart'}
-            </button>
+            {!(IS_STATIC_MODE && active === 'coder') && (
+              <button
+                type="button"
+                onClick={() => (active === 'coder' ? setAccountOpen(true) : setActive('coder'))}
+                className="rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {active === 'coder' ? 'Account' : 'New Chart'}
+              </button>
+            )}
           </div>
         </header>
 
@@ -357,6 +383,9 @@ export default function App() {
               initialQuery={explorerSeed}
               onAddPlaybook={handleAddPlaybook}
             />
+          )}
+          {active === 'icd11' && (
+            <Icd11CodingToolView onAddPlaybook={handleAddPlaybook} />
           )}
           {active === 'batch' && (
             <BatchQueueView onSignOffMany={handleSignOffMany} />
@@ -377,7 +406,7 @@ export default function App() {
         </main>
       </div>
 
-      {accountOpen && (
+      {!IS_STATIC_MODE && accountOpen && (
         <AccountModal
           authStatus={authStatus}
           onClose={() => setAccountOpen(false)}
