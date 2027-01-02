@@ -10,6 +10,19 @@ const LEVELS: Array<{ id: MdmLevel; label: string }> = [
   { id: 'high', label: 'High' },
 ];
 
+const AMA_TABLE: Array<{
+  mdm: string;
+  newCode: string;
+  newMin: string;
+  estCode: string;
+  estMin: string;
+}> = [
+  { mdm: 'Straightforward', newCode: '99202', newMin: '15–29 min', estCode: '99212', estMin: '10–19 min' },
+  { mdm: 'Low', newCode: '99203', newMin: '30–44 min', estCode: '99213', estMin: '20–29 min' },
+  { mdm: 'Moderate', newCode: '99204', newMin: '45–59 min', estCode: '99214', estMin: '30–39 min' },
+  { mdm: 'High', newCode: '99205', newMin: '60–74 min', estCode: '99215', estMin: '40–54 min' },
+];
+
 export function EmCalculatorView() {
   const [patientType, setPatientType] = useState<'new' | 'established'>('established');
   const [problems, setProblems] = useState<MdmLevel>('moderate');
@@ -59,8 +72,11 @@ export function EmCalculatorView() {
   };
 
   useEffect(() => {
-    void runEstimate({ patientType: 'established', problems: 'moderate', data: 'low', risk: 'moderate', minutes: '' });
-  }, []);
+    const timer = setTimeout(() => {
+      void runEstimate({ patientType, problems, data, risk, minutes });
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [patientType, problems, data, risk, minutes]);
 
   const handleCalculate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -176,6 +192,48 @@ export function EmCalculatorView() {
             </div>
           )}
         </aside>
+      </div>
+
+      {/* 2023+ AMA Outpatient Time & MDM Reference Table */}
+      <div className="rounded-xl border border-line bg-surface overflow-hidden">
+        <div className="border-b border-line bg-surface-muted/40 px-4 py-2.5">
+          <p className="text-xs font-semibold text-ink">2023+ AMA Office / Outpatient Thresholds</p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-line bg-surface-muted/60 font-medium text-ink-muted">
+              <tr>
+                <th className="px-4 py-2">MDM Level</th>
+                <th className="px-4 py-2">New Patient</th>
+                <th className="px-4 py-2">Total Time (New)</th>
+                <th className="px-4 py-2">Established Patient</th>
+                <th className="px-4 py-2">Total Time (Est.)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {AMA_TABLE.map((row) => {
+                const isNewMatch = result?.cptCode === row.newCode;
+                const isEstMatch = result?.cptCode === row.estCode;
+                return (
+                  <tr
+                    key={row.mdm}
+                    className={isNewMatch || isEstMatch ? 'bg-accent/5' : 'hover:bg-surface-muted/40'}
+                  >
+                    <td className="px-4 py-2.5 font-medium text-ink">{row.mdm}</td>
+                    <td className={`px-4 py-2.5 font-mono tabular-nums ${isNewMatch ? 'font-semibold text-accent-ink' : 'text-ink-secondary'}`}>
+                      {row.newCode}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-ink-muted tabular-nums">{row.newMin}</td>
+                    <td className={`px-4 py-2.5 font-mono tabular-nums ${isEstMatch ? 'font-semibold text-accent-ink' : 'text-ink-secondary'}`}>
+                      {row.estCode}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-ink-muted tabular-nums">{row.estMin}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

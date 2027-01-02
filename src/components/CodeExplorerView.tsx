@@ -1,7 +1,30 @@
 import React, { useEffect, useState } from 'react';
-import { BookmarkPlus, Check, Copy, Search, X } from 'lucide-react';
+import { BookmarkPlus, Check, Copy, Download, Search, X } from 'lucide-react';
 import type { AppMeta, EffectiveTabularRules, IcdRecord, PlaybookEntry } from '../types.ts';
 import { authFetch } from '../lib/authFetch.ts';
+import { downloadTextFile, escapeCsvCell } from '../lib/exportUtils.ts';
+
+const QUICK_FAMILIES = [
+  { code: 'E11', label: 'T2DM' },
+  { code: 'I13', label: 'HTN+CKD+HF' },
+  { code: 'I50', label: 'Heart failure' },
+  { code: 'N18', label: 'CKD' },
+  { code: 'L89', label: 'Pressure ulcer' },
+  { code: 'J44', label: 'COPD' },
+  { code: 'Z79', label: 'Long-term meds' },
+];
+
+const RECENT_KEY = 'hc_explorer_recent_v1';
+
+function loadRecentCodes(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string').slice(0, 6) : [];
+  } catch {
+    return [];
+  }
+}
 
 interface CodeExplorerViewProps {
   meta: AppMeta | null;
@@ -26,6 +49,7 @@ export function CodeExplorerView({ meta, initialQuery = '', onAddPlaybook }: Cod
   const [selected, setSelected] = useState<CodeDetail | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [recentCodes, setRecentCodes] = useState<string[]>(loadRecentCodes);
 
   const inspectCode = async (code: string) => {
     try {
@@ -35,12 +59,33 @@ export function CodeExplorerView({ meta, initialQuery = '', onAddPlaybook }: Cod
         setError(data.error ?? `Unable to load details for ${code}.`);
         return;
       }
-      const data = await resp.json();
-      setSelected(data as CodeDetail);
+      const data = (await resp.json()) as CodeDetail;
+      setSelected(data);
       setError(null);
+      setRecentCodes((prev) => {
+        const next = [data.record.code, ...prev.filter((c) => c !== data.record.code)].slice(0, 6);
+        try {
+          localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
     } catch {
       setError(`Network error while loading details for ${code}.`);
     }
+  };
+
+  const handleExportResults = () => {
+    if (results.length === 0) return;
+    const headers = ['Code', 'Billable', 'Short Description', 'Long Description', 'Chapter'];
+    const rows = results.map((r) =>
+      [r.code, r.billable ? 'Yes' : 'Header', r.shortDesc, r.longDesc, r.chapter]
+        .map(escapeCsvCell)
+        .join(','),
+    );
+    const safeSlug = (query || 'all').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32);
+    downloadTextFile(`icd10cm-fy2027-${safeSlug}.csv`, [headers.map(escapeCsvCell).join(','), ...rows].join('\n'), 'text/csv;charset=utf-8');
   };
 
   useEffect(() => {
@@ -154,6 +199,55 @@ export function CodeExplorerView({ meta, initialQuery = '', onAddPlaybook }: Cod
           />
           Billable only
         </label>
+
+        <button
+          type="button"
+          onClick={handleExportResults}
+          disabled={results.length === 0}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Download className="h-3.5 w-3.5" />
+          Export CSV
+        </button>
+      </div>
+
+      {/* Quick Family Shortcuts & Recent Lookups */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="text-ink-muted mr-1">Common:</span>
+          {QUICK_FAMILIES.map((f) => (
+            <button
+              key={f.code}
+              type="button"
+              onClick={() => {
+                setQuery(f.code);
+                void inspectCode(f.code);
+              }}
+              className="rounded-md px-2 py-1 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span className="font-mono text-ink">{f.code}</span> {f.label}
+            </button>
+          ))}
+        </div>
+
+        {recentCodes.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-ink-muted mr-1">Recent:</span>
+            {recentCodes.map((rc) => (
+              <button
+                key={rc}
+                type="button"
+                onClick={() => {
+                  setQuery(rc);
+                  void inspectCode(rc);
+                }}
+                className="rounded-md border border-line bg-surface px-2 py-0.5 font-mono text-[11px] text-ink-secondary hover:border-accent hover:text-ink whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {rc}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {error && (
