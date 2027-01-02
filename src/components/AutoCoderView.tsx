@@ -257,7 +257,7 @@ export function AutoCoderView({ onLogAudit }: AutoCoderViewProps) {
       });
       const json = (await res.json()) as PipelineResponse & { error?: string };
       if (!res.ok) throw new Error(json.error ?? 'Failed to re-audit edited code sequence.');
-      setResult(json);
+      setResult({ ...json, aiClinicalAnalysis: result.aiClinicalAnalysis });
       onLogAudit('pipeline.rechecked', logLabel, 'US');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Re-audit failed.');
