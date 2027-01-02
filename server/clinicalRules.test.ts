@@ -47,3 +47,14 @@ test('preserves CKD stage 3b when PDF extraction splits the substage across line
   const codes = resolveSupportedClinicalCodes(fakeIndex, note).map((item) => item.code);
   assert.deepEqual(codes, ['N18.32']);
 });
+
+
+test('family history does not generate an active patient code', () => {
+  const codes = resolveSupportedClinicalCodes(fakeIndex, 'Family history of type 2 diabetes mellitus with hyperglycemia.').map((item) => item.code);
+  assert.deepEqual(codes, []);
+});
+
+test('unrelated history on a prior line does not suppress an active CKD diagnosis', () => {
+  const codes = resolveSupportedClinicalCodes(fakeIndex, 'Past medical history: stroke.\\nAssessment: chronic kidney disease stage 3b.').map((item) => item.code);
+  assert.deepEqual(codes, ['N18.32']);
+});
