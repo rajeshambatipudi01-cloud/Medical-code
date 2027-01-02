@@ -102,6 +102,21 @@ export interface WhoIcd11HealthResult {
   message: string;
 }
 
+export function getWhoIcd11EctConfig(): { apiServerUrl: string; apiSecured: boolean; mode: WhoIcd11Status['mode'] } {
+  const customBase = getCustomBaseUrl();
+  if (customBase) return { apiServerUrl: customBase, apiSecured: false, mode: 'docker_local' };
+  const hasCloudCredentials = Boolean(
+    (process.env.WHO_ICD_CLIENT_ID ?? '').trim() &&
+    (process.env.WHO_ICD_CLIENT_SECRET ?? '').trim(),
+  );
+  if (hasCloudCredentials) return { apiServerUrl: WHO_API_ORIGIN, apiSecured: true, mode: 'who_cloud' };
+  return {
+    apiServerUrl: 'https://icd11restapi-developer-test.azurewebsites.net',
+    apiSecured: false,
+    mode: 'unconfigured',
+  };
+}
+
 export function getWhoIcd11Status(): WhoIcd11Status {
   const customBase = getCustomBaseUrl();
   const clientId = (process.env.WHO_ICD_CLIENT_ID ?? '').trim();
@@ -132,7 +147,7 @@ export function getWhoIcd11Status(): WhoIcd11Status {
   };
 }
 
-async function getAccessToken(): Promise<string> {
+export async function getWhoIcd11AccessToken(): Promise<string> {
   const clientId = (process.env.WHO_ICD_CLIENT_ID ?? '').trim();
   const clientSecret = (process.env.WHO_ICD_CLIENT_SECRET ?? '').trim();
   if (!clientId || !clientSecret) {
@@ -191,7 +206,7 @@ async function buildWhoRequestContext(): Promise<{
     'API-Version': 'v2',
   };
   if (!customBase) {
-    const token = await getAccessToken();
+    const token = await getWhoIcd11AccessToken();
     headers.Authorization = `Bearer ${token}`;
   }
   return { baseOrigin, releaseId, headers };
