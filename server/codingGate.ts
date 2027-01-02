@@ -1,3 +1,12 @@
+export interface RequestedGateConfig {
+  codingEnabled?: boolean;
+  validationMode?: 'strict_exact' | 'token_assisted';
+  enforceEffectiveDate?: boolean;
+  includeHeaders?: boolean;
+  indiaProfileValidated?: boolean;
+  allowUnreviewed?: boolean;
+}
+
 export interface ServerGateConfig {
   codingEnabled: false;
   validationMode: 'strict_exact' | 'token_assisted';
@@ -18,7 +27,7 @@ export interface ServerGateConfig {
  * independent provenance and clinical-validation workflow.
  */
 export function resolveServerGateConfig(
-  requested?: Partial<ServerGateConfig>,
+  requested?: RequestedGateConfig,
 ): ServerGateConfig {
   return {
     codingEnabled: false,
