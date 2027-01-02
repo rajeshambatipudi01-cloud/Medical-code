@@ -50,7 +50,7 @@ npm run lint
 
 ### Optional cloud AI clinical evidence analysis
 
-The coding pipeline can optionally send extracted clinical-document text to Gemini for line-by-line evidence interpretation. The AI returns candidate concepts, active/history/negation/uncertainty status, attributes and source quotations. It does **not** assign billing codes or override the local official ICD reference and deterministic validation engine.
+The coding pipeline can optionally send extracted clinical-document text to Gemini for line-by-line evidence interpretation. Cloud analysis runs only when **Send this note to Gemini** is checked for that run. The AI returns candidate concepts, active/history/negation/uncertainty status, attributes and source quotations. It does **not** assign billing codes or override the local official ICD reference and deterministic validation engine.
 
 Configure on the server only:
 
@@ -60,7 +60,7 @@ export CLINICAL_AI_MODEL='gemini-2.5-flash'
 npm run dev
 ```
 
-Without `GEMINI_API_KEY`, the workbench continues in local-only mode. A failed cloud request also leaves local results available and reports an AI status. Do not send identifiable patient data to a cloud AI provider unless your organization has approved the provider, data processing terms, security controls and applicable privacy/compliance requirements. Use synthetic or properly de-identified test data during development.
+Without `GEMINI_API_KEY`, the workbench continues in local-only mode. Do not assume simple masking makes a clinical note de-identified; use synthetic data during development and obtain organizational privacy/security approval before sending any real clinical information. A failed cloud request also leaves local results available and reports an AI status. Do not send identifiable patient data to a cloud AI provider unless your organization has approved the provider, data processing terms, security controls and applicable privacy/compliance requirements. Use synthetic or properly de-identified test data during development.
 
 ### WHO ICD-11 configuration without Docker
 
@@ -87,6 +87,7 @@ WHO reference search and autocode responses are reference assistance only. They 
 On a machine with Docker Engine and the Compose plugin installed:
 
 ```bash
+printf 'ADMIN_PASSCODE=replace-with-a-long-random-secret\\n' > .env
 docker compose up --build
 ```
 
