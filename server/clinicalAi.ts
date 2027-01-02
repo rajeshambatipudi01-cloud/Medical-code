@@ -653,14 +653,19 @@ export async function chatWithClinicalAi(params: ChatWithClinicalAiParams): Prom
     };
   }
 
+  const hasChartNote = params.noteText.trim().length > 0;
   const ai = createGeminiClient(apiKey);
   const systemInstruction = [
-    'You are an expert medical coding assistant chatting with a human coder about the supplied synthetic patient chart.',
+    hasChartNote
+      ? 'You are an expert medical coding assistant chatting with a human coder about the supplied synthetic patient chart.'
+      : 'You are an expert medical coding assistant chatting with a human coder. No patient chart note is currently loaded in the workbench.',
     jurisdiction === 'IN'
       ? 'Jurisdiction is INDIA (WHO ICD-11 MMS). Keep US ICD-10-CM codes isolated — do NOT assign US ICD-10-CM billing codes.'
       : 'Jurisdiction is US (CDC FY2027 ICD-10-CM, home-health PDGM/OASIS).',
-    'Ground every claim in the supplied chart text, assigned codes, and CDC Tabular XML issues below.',
-    'Cite exact verbatim phrases from the note when discussing evidence, flag missing documentation or contradictions clearly, and draft concise clinician queries when asked.',
+    hasChartNote
+      ? 'Ground every claim in the supplied chart text, assigned codes, and CDC Tabular XML issues below.'
+      : 'Answer general ICD-10-CM / PDGM / OASIS / E/M coding guideline questions accurately, or analyze any snippet the user pastes into chat. Never fabricate patient chart evidence or claim a chart was verified.',
+    'Cite exact verbatim phrases from the note when discussing chart evidence, flag missing documentation or contradictions clearly, and remind the coder that AI suggests while deterministic rules and human reviewers make the final decision.',
     'Return structured JSON with: reply (clear, concise markdown-free plain text or short hyphen bullets), referenced_codes (only exact ICD-10-CM codes actually discussed; empty array in IN mode), action_items (0–4 crisp next steps), and follow_up_prompts (2–3 helpful short follow-up questions the coder might ask next).',
     '',
     '--- ACTIVE CHART CONTEXT ---',
@@ -674,7 +679,7 @@ export async function chatWithClinicalAi(params: ChatWithClinicalAiParams): Prom
     params.auditSummary ? `\nPRIOR AI AUDIT SUMMARY:\n${params.auditSummary.slice(0, 1000)}` : '',
     '',
     'CLINICAL NOTE:',
-    params.noteText.slice(0, MAX_INPUT_CHARS),
+    hasChartNote ? params.noteText.slice(0, MAX_INPUT_CHARS) : '(No clinical note loaded yet — general coding chat mode.)',
   ].join('\n');
 
   const inputSteps = sanitizedHistory.map((m) =>

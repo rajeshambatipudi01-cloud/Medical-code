@@ -527,7 +527,7 @@ test('Client Auditor fails closed on empty notes, missing AI, AI outages, incomp
   assert.equal(conflicted.verifications[0].verdict, 'unsupported');
   assert.deepEqual(conflicted.coverage.conflictingCodes, [firstCode]);
 
-  // 6) Complete 1:1 supported verification with zero errors/queries -> ONLY NOW 'ready'
+  // 6) Complete 1:1 supported verification WITH explicit verified quotes and zero errors/queries -> ONLY NOW 'ready'
   const cleanAudit = evaluateClientAuditor({
     jurisdiction: 'US',
     codes: detRes.codes,
@@ -541,12 +541,45 @@ test('Client Auditor fails closed on empty notes, missing AI, AI outages, incomp
         reason: 'Verbatim match',
         evidenceQuote: c.verbatimQuote,
         suggestion: '',
+        quoteVerified: true,
       })),
       issues: [],
     },
   });
   assert.equal(cleanAudit.status, 'ready');
   assert.equal(cleanAudit.canSignOffCleanly, true);
+
+  // 7) Phase 1 acceptance criterion: omitted evidenceStatus on generated code MUST NEVER receive ready
+  const uncheckedEvidenceAudit = evaluateClientAuditor({
+    jurisdiction: 'US',
+    codes: [{ code: 'I10', billable: true }],
+    tabularValidationIssues: [],
+    clinicianQueryCount: 0,
+    aiResult: {
+      status: 'completed',
+      codeVerifications: [{ code: 'I10', verdict: 'supported', reason: 'ok', evidenceQuote: 'Essential hypertension.', suggestion: '', quoteVerified: true }],
+      issues: [],
+    },
+  });
+  assert.notEqual(uncheckedEvidenceAudit.status, 'ready');
+  assert.equal(uncheckedEvidenceAudit.canSignOffCleanly, false);
+  assert.equal(uncheckedEvidenceAudit.evidenceSummary.verified, 0);
+  assert.equal(uncheckedEvidenceAudit.evidenceSummary.missing, 1);
+
+  // 8) Phase 1 acceptance criterion: omitted quoteVerified on AI supported verdict MUST NEVER receive ready
+  const uncheckedAiQuoteAudit = evaluateClientAuditor({
+    jurisdiction: 'US',
+    codes: [{ code: 'I10', billable: true, evidenceStatus: 'verified' }],
+    tabularValidationIssues: [],
+    clinicianQueryCount: 0,
+    aiResult: {
+      status: 'completed',
+      codeVerifications: [{ code: 'I10', verdict: 'supported', reason: 'ok', evidenceQuote: 'Essential hypertension.', suggestion: '' }],
+      issues: [],
+    },
+  });
+  assert.notEqual(uncheckedAiQuoteAudit.status, 'ready');
+  assert.equal(uncheckedAiQuoteAudit.canSignOffCleanly, false);
 });
 
 test('connected 4-stage workflow enforces SHA-256 staleness checks, hard blocks, override rationale, and persists approvals', async () => {
@@ -610,6 +643,7 @@ test('connected 4-stage workflow enforces SHA-256 staleness checks, hard blocks,
         reason: 'Matches note verbatim',
         evidenceQuote: c.verbatimQuote,
         suggestion: '',
+        quoteVerified: true,
       })),
       issues: [],
       suggestions: [],

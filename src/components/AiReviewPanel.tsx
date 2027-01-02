@@ -5,8 +5,10 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ClipboardPaste,
   Copy,
   MessageSquare,
+  Paperclip,
   RotateCcw,
   Search,
   Send,
@@ -15,6 +17,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { ACCEPTED_DOC_EXTENSIONS, extractTextFromFiles } from '../lib/fileExtract.ts';
 import type {
   AiAuditIssue,
   AiChatMessage,
@@ -94,6 +97,13 @@ const STARTER_PROMPTS = [
   'Check M1021 primary sequencing and PDGM impact.',
 ];
 
+const GENERAL_STARTER_PROMPTS = [
+  'When does I12.9 supersede separate I10 and N18.x codes?',
+  'How do I separate remote s/p TKA from active aftercare Z47.1?',
+  'What makes a code fail evidence-based validation?',
+  'Explain FY2027 home-health M1021 primary sequencing rules.',
+];
+
 export function AiReviewPanel({
   aiModel,
   noteText,
@@ -116,13 +126,86 @@ export function AiReviewPanel({
   const [draft, setDraft] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showFindings, setShowFindings] = useState(false);
+  const [attachProgress, setAttachProgress] = useState<{ label: string; percent: number } | null>(null);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [isDraggingChat, setIsDraggingChat] = useState(false);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (panelMode === 'chat' && chatMessages.length > 0) {
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
   }, [panelMode, chatMessages.length, chatLoading]);
+
+  const appendExtractedToDraft = (label: string, extractedText: string) => {
+    const cleaned = extractedText.trim();
+    if (!cleaned) {
+      setAttachError(`No readable text found in ${label}.`);
+      return;
+    }
+    setDraft((prev) => {
+      const prefix = prev.trim() ? `${prev.trim()}\n\n` : '';
+      return `${prefix}[Attached: ${label}]\n${cleaned}`;
+    });
+  };
+
+  const handleChatFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    setAttachError(null);
+    try {
+      setAttachProgress({ label: 'Preparing file', percent: 5 });
+      const res = await extractTextFromFiles(files, (label, percent) => {
+        setAttachProgress({ label, percent });
+      });
+      const label = files.length === 1 ? files[0].name : `${files.length} files`;
+      appendExtractedToDraft(label, res.text);
+      setAttachProgress(null);
+    } catch (err) {
+      setAttachProgress(null);
+      setAttachError(err instanceof Error ? err.message : 'Unable to extract text from file.');
+    }
+  };
+
+  const handleChatPasteButton = async () => {
+    setAttachError(null);
+    try {
+      if (navigator.clipboard?.read) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imgType = item.types.find((t) => t.startsWith('image/'));
+          if (imgType) {
+            const blob = await item.getType(imgType);
+            const ext = imgType.split('/')[1] || 'png';
+            await handleChatFiles([new File([blob], `pasted-image.${ext}`, { type: imgType })]);
+            return;
+          }
+        }
+      }
+      if (navigator.clipboard?.readText) {
+        const text = await navigator.clipboard.readText();
+        if (text.trim()) {
+          setDraft((prev) => (prev.trim() ? `${prev.trim()}\n${text}` : text));
+          return;
+        }
+      }
+      setAttachError('Clipboard is empty. Copy text or a screenshot, or press Ctrl/⌘+V inside the box.');
+    } catch {
+      setAttachError('Browser blocked clipboard access — click inside the chat box and press Ctrl/⌘+V.');
+    }
+  };
+
+  const handleChatTextareaPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imgFiles = items
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => Boolean(f));
+    if (imgFiles.length > 0) {
+      e.preventDefault();
+      void handleChatFiles(imgFiles);
+    }
+  };
 
   const copyText = async (key: string, value: string) => {
     try {
@@ -142,7 +225,7 @@ export function AiReviewPanel({
   const handleSubmitChat = (e?: React.FormEvent) => {
     e?.preventDefault();
     const cleaned = draft.trim();
-    if (!cleaned || chatLoading || !noteText.trim()) return;
+    if (!cleaned || chatLoading) return;
     setDraft('');
     onSendChat(cleaned);
   };
@@ -250,11 +333,10 @@ export function AiReviewPanel({
                 <button
                   type="button"
                   onClick={() => onChangePanelMode('chat')}
-                  disabled={!noteText.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <MessageSquare className="h-3.5 w-3.5" />
-                  Ask Chart Chat
+                  Ask AI Chat
                 </button>
               </div>
             </div>
@@ -554,26 +636,46 @@ export function AiReviewPanel({
 
       {/* Mode 2: Multi-Turn Grounded Patient Chart Chat */}
       {panelMode === 'chat' && (
-        <div className="flex flex-col">
+        <div
+          className={`flex flex-col transition-colors ${isDraggingChat ? 'ring-2 ring-inset ring-accent bg-accent-soft/20' : ''}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!isDraggingChat) setIsDraggingChat(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setIsDraggingChat(false);
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDraggingChat(false);
+            const dropped = Array.from(e.dataTransfer?.files ?? []);
+            if (dropped.length > 0) void handleChatFiles(dropped);
+          }}
+        >
           <div className="max-h-[460px] min-h-[260px] overflow-y-auto p-4 space-y-4">
             {chatMessages.length === 0 ? (
               <div className="space-y-4 py-4">
                 <div className="text-center space-y-1">
                   <MessageSquare className="mx-auto h-6 w-6 text-ink-muted" />
-                  <p className="text-sm font-semibold text-ink">Chat with this Patient Chart</p>
+                  <p className="text-sm font-semibold text-ink">
+                    {noteText.trim() ? 'Chat with this Patient Chart' : 'Chat with AI Coding Assistant'}
+                  </p>
                   <p className="mx-auto max-w-md text-xs text-ink-muted">
-                    Ask questions grounded in the current synthetic note
-                    {result ? ` and its ${result.codes.length} verified code${result.codes.length === 1 ? '' : 's'}` : ''}.
+                    {noteText.trim()
+                      ? `Ask questions grounded in the current synthetic note${result ? ` and its ${result.codes.length} coded diagnos${result.codes.length === 1 ? 'is' : 'es'}` : ''}.`
+                      : 'Ask any FY2027 ICD-10-CM, PDGM, OASIS, or coding guideline question—or load a note on the left for chart-grounded verification.'}
                     {jurisdiction === 'IN' ? ' US ICD-10-CM codes remain isolated.' : ' Referenced codes are checked against FY2027.'}
                   </p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {STARTER_PROMPTS.map((prompt) => (
+                  {(noteText.trim() ? STARTER_PROMPTS : GENERAL_STARTER_PROMPTS).map((prompt) => (
                     <button
                       key={prompt}
                       type="button"
                       onClick={() => onSendChat(prompt)}
-                      disabled={chatLoading || !noteText.trim()}
+                      disabled={chatLoading}
                       className="rounded-lg border border-line bg-canvas px-3 py-2.5 text-left text-xs text-ink-secondary hover:border-accent hover:text-ink disabled:opacity-50 transition-colors cursor-pointer"
                     >
                       {prompt}
@@ -685,33 +787,102 @@ export function AiReviewPanel({
             </div>
           )}
 
-          <form onSubmit={handleSubmitChat} className="border-t border-line bg-canvas/40 p-3 flex items-end gap-2">
-            <textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSubmitChat();
+          {attachProgress && (
+            <div className="mx-3 mb-2 space-y-1 rounded-lg border border-line bg-canvas px-3 py-2">
+              <div className="flex items-center justify-between text-[11px] text-ink-secondary">
+                <span>{attachProgress.label}</span>
+                <span className="font-mono tabular-nums">{attachProgress.percent}%</span>
+              </div>
+              <div className="h-1 w-full overflow-hidden rounded-full bg-surface-muted">
+                <div
+                  className="h-full bg-accent transition-[width] duration-150"
+                  style={{ width: `${attachProgress.percent}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {attachError && (
+            <div className="mx-3 mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+              <span>{attachError}</span>
+              <button
+                type="button"
+                onClick={() => setAttachError(null)}
+                className="font-semibold underline shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmitChat} className="border-t border-line bg-canvas/40 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  ref={chatFileInputRef}
+                  type="file"
+                  accept={ACCEPTED_DOC_EXTENSIONS}
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const selected = Array.from(e.target.files ?? []);
+                    if (selected.length > 0) void handleChatFiles(selected);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => chatFileInputRef.current?.click()}
+                  disabled={Boolean(attachProgress)}
+                  className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Paperclip className="h-3 w-3" />
+                  Upload PDF / OCR Image
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleChatPasteButton()}
+                  disabled={Boolean(attachProgress)}
+                  className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <ClipboardPaste className="h-3 w-3" />
+                  Paste Text / Image
+                </button>
+              </div>
+              <span className="text-[11px] text-ink-muted">
+                {isDraggingChat ? 'Drop PDF, image, or text file' : 'Drop files or paste screenshots for local OCR'}
+              </span>
+            </div>
+
+            <div className="flex items-end gap-2">
+              <textarea
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onPaste={handleChatTextareaPaste}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSubmitChat();
+                  }
+                }}
+                rows={2}
+                aria-label="Message AI coding assistant"
+                placeholder={
+                  noteText.trim()
+                    ? 'Ask about code accuracy, missing diagnoses, sequencing, or paste/upload a PDF or screenshot...'
+                    : 'Ask a coding question, paste a screenshot (OCR), or upload a PDF...'
                 }
-              }}
-              rows={2}
-              placeholder={
-                noteText.trim()
-                  ? 'Ask about code accuracy, missing diagnoses, sequencing, or clinician queries...'
-                  : 'Load a clinical note on the left to start chatting...'
-              }
-              disabled={!noteText.trim() || chatLoading}
-              className="flex-1 resize-none rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink placeholder:text-ink-muted focus:border-accent disabled:opacity-50"
-            />
-            <button
-              type="submit"
-              disabled={!draft.trim() || !noteText.trim() || chatLoading}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Send className="h-3.5 w-3.5" />
-              Send
-            </button>
+                className="flex-1 resize-none rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!draft.trim() || chatLoading || Boolean(attachProgress)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {chatLoading ? 'Sending...' : 'Send'}
+              </button>
+            </div>
           </form>
         </div>
       )}

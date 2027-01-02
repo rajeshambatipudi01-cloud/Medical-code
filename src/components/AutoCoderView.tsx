@@ -3,11 +3,14 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ClipboardPaste,
   Copy,
   Download,
   FileText,
   BookmarkPlus,
+  ScanText,
   Sparkles,
+  Trash2,
   Upload,
   AlertTriangle,
   ShieldCheck,
@@ -32,7 +35,7 @@ import type {
   WorkflowRunResponse,
 } from '../types.ts';
 import { SAMPLE_NOTES } from '../lib/sampleNotes.ts';
-import { extractTextFromFile } from '../lib/fileExtract.ts';
+import { ACCEPTED_DOC_EXTENSIONS, extractTextFromFiles } from '../lib/fileExtract.ts';
 import { downloadTextFile, escapeCsvCell } from '../lib/exportUtils.ts';
 import { authFetch } from '../lib/authFetch.ts';
 import { Icd11CodingToolView } from './Icd11CodingToolView.tsx';
@@ -107,8 +110,10 @@ export function AutoCoderView({
   const [reviewerNotes, setReviewerNotes] = useState('');
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const [submittingApproval, setSubmittingApproval] = useState(false);
+  const [isDraggingNote, setIsDraggingNote] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const ocrInputRef = useRef<HTMLInputElement | null>(null);
 
   const copyText = async (key: string, value: string) => {
     try {
@@ -291,7 +296,7 @@ export function AutoCoderView({
 
   const sendChartChat = async (prompt: string) => {
     const trimmed = prompt.trim();
-    if (!trimmed || !noteText.trim() || chatLoading) return;
+    if (!trimmed || chatLoading) return;
     setChatError(null);
     setAiPanelMode('chat');
     setActiveTab('ai');
@@ -349,23 +354,99 @@ export function AutoCoderView({
     }
   };
 
-  const handleFileSelected = async (file: File) => {
+  const handleFilesSelected = async (files: File[], options?: { forceOcr?: boolean; append?: boolean }) => {
+    if (files.length === 0) return;
     setError(null);
     try {
-      setUploadProgress({ label: 'Preparing file', percent: 5 });
-      const extracted = await extractTextFromFile(file, (label, percent) => {
-        setUploadProgress({ label, percent });
-      });
-      setNoteText(extracted.text);
+      setUploadProgress({ label: options?.forceOcr ? 'Preparing OCR scan' : 'Preparing file', percent: 5 });
+      const extracted = await extractTextFromFiles(
+        files,
+        (label, percent) => {
+          setUploadProgress({ label, percent });
+        },
+        { forceOcr: options?.forceOcr },
+      );
+      const nextText =
+        options?.append && noteText.trim()
+          ? `${noteText.trim()}\n\n${extracted.text}`
+          : extracted.text;
+      const nextPages = options?.append && noteText.trim() ? pageCount + extracted.pageCount : extracted.pageCount;
+      setNoteText(nextText);
       setSourceType(extracted.sourceType);
-      setPageCount(extracted.pageCount);
-      setPatientRef(file.name.replace(/\.[^.]+$/, '').slice(0, 32).toUpperCase());
+      setPageCount(nextPages);
+      setSourceMode('edit');
+      if (!options?.append || !patientRef.trim()) {
+        const baseName = files.length === 1 ? files[0].name.replace(/\.[^.]+$/, '') : `BATCH-${files.length}-FILES`;
+        setPatientRef(baseName.slice(0, 32).toUpperCase());
+      }
       setUploadProgress(null);
-      await runCoding(extracted.text, extracted.sourceType, extracted.pageCount);
+      if (jurisdiction === 'US' && nextText.trim()) {
+        await runCoding(nextText, extracted.sourceType, nextPages);
+      }
     } catch (err) {
       setUploadProgress(null);
       setError(err instanceof Error ? err.message : 'Unable to read uploaded file.');
     }
+  };
+
+  const handlePasteButton = async () => {
+    setError(null);
+    try {
+      if (navigator.clipboard?.read) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imgType = item.types.find((t) => t.startsWith('image/'));
+          if (imgType) {
+            const blob = await item.getType(imgType);
+            const ext = imgType.split('/')[1] || 'png';
+            await handleFilesSelected([new File([blob], `pasted-scan.${ext}`, { type: imgType })], {
+              forceOcr: true,
+              append: Boolean(noteText.trim()),
+            });
+            return;
+          }
+        }
+      }
+      if (navigator.clipboard?.readText) {
+        const pasted = await navigator.clipboard.readText();
+        if (pasted.trim()) {
+          setNoteText((prev) => (prev.trim() ? `${prev.trim()}\n\n${pasted.trim()}` : pasted));
+          setSourceType('text');
+          setSourceMode('edit');
+          return;
+        }
+      }
+      setError('Clipboard is empty. Copy clinical text or a screenshot, or press Ctrl/⌘+V inside the note box.');
+    } catch {
+      setError('Browser blocked clipboard access — click inside the note box and press Ctrl/⌘+V to paste text or an image.');
+    }
+  };
+
+  const handleNotePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imgFiles = items
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => Boolean(f));
+    if (imgFiles.length > 0) {
+      e.preventDefault();
+      void handleFilesSelected(imgFiles, { forceOcr: true, append: Boolean(noteText.trim()) });
+    }
+  };
+
+  const handleClearNote = () => {
+    setNoteText('');
+    setSourceType('text');
+    setPageCount(1);
+    setSourceMode('edit');
+    setResult(null);
+    setAiResult(null);
+    setSignedBanner(null);
+    setSignedReceipt(null);
+    setWorkflowRunId(null);
+    setCaseHash(null);
+    setVerifiedInputKey(null);
+    setError(null);
   };
 
   const handleExportCsv = () => {
@@ -672,30 +753,91 @@ export function AutoCoderView({
                 </div>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".txt,.md,.pdf,image/*"
+                accept={ACCEPTED_DOC_EXTENSIONS}
+                multiple
                 className="hidden"
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleFileSelected(file);
+                  const files = Array.from(e.target.files ?? []);
+                  if (files.length > 0) void handleFilesSelected(files);
+                  e.target.value = '';
+                }}
+              />
+              <input
+                ref={ocrInputRef}
+                type="file"
+                accept=".pdf,image/*,.tif,.tiff,.bmp,.webp"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  if (files.length > 0) void handleFilesSelected(files, { forceOcr: true });
                   e.target.value = '';
                 }}
               />
               <button
                 type="button"
+                onClick={() => void handlePasteButton()}
+                disabled={Boolean(uploadProgress)}
+                title="Paste text or a screenshot (runs local OCR)"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ClipboardPaste className="h-3.5 w-3.5" />
+                Paste
+              </button>
+              <button
+                type="button"
+                onClick={() => ocrInputRef.current?.click()}
+                disabled={Boolean(uploadProgress)}
+                title="Run local OCR on scanned PDFs or images"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ScanText className="h-3.5 w-3.5" />
+                OCR Scan
+              </button>
+              <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                disabled={Boolean(uploadProgress)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Upload className="h-3.5 w-3.5" />
-                Upload PDF / Image
+                Upload PDF / Files
               </button>
+              {noteText.trim() && (
+                <button
+                  type="button"
+                  onClick={handleClearNote}
+                  title="Clear note"
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-ink-muted hover:bg-surface-muted hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           </div>
 
-          <div className="p-4 space-y-4">
+          <div
+            className={`p-4 space-y-4 transition-colors ${isDraggingNote ? 'bg-accent-soft/25 ring-2 ring-inset ring-accent rounded-b-xl' : ''}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!isDraggingNote) setIsDraggingNote(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setIsDraggingNote(false);
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDraggingNote(false);
+              const dropped = Array.from(e.dataTransfer?.files ?? []);
+              if (dropped.length > 0) void handleFilesSelected(dropped);
+            }}
+          >
             {/* Quick metadata inputs */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block">
@@ -828,6 +970,7 @@ export function AutoCoderView({
                     setNoteText(e.target.value);
                     setSourceType('text');
                   }}
+                  onPaste={handleNotePaste}
                   onKeyDown={(e) => {
                     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && jurisdiction === 'US' && noteText.trim() && !loadingCode) {
                       e.preventDefault();
@@ -835,7 +978,7 @@ export function AutoCoderView({
                     }
                   }}
                   rows={16}
-                  placeholder="Paste synthetic home-health assessment, medication list, wound notes, or plan of care..."
+                  placeholder="Paste text or a screenshot (auto-OCR), drag & drop PDF / image / text files here, or choose a sample..."
                   className="w-full resize-y rounded-lg border border-line bg-canvas p-3.5 font-mono text-[13px] leading-relaxed text-ink placeholder:text-ink-muted focus:border-accent"
                 />
               </label>
@@ -871,8 +1014,7 @@ export function AutoCoderView({
                         setAiPanelMode('chat');
                         setActiveTab('ai');
                       }}
-                      disabled={!noteText.trim()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <MessageSquare className="h-3.5 w-3.5" />
                       Chat
@@ -927,6 +1069,17 @@ export function AutoCoderView({
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   Run Full Review
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiPanelMode('chat');
+                    setActiveTab('ai');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-4 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <MessageSquare className="h-3.5 w-3.5" />
+                  Open AI Chat
                 </button>
               </div>
             </div>

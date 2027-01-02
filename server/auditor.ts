@@ -194,9 +194,9 @@ export function evaluateClientAuditor(params: {
 
   const evidenceSummary: EvidenceSummary = {
     total: params.codes.length,
-    verified: params.codes.filter((c) => !c.evidenceStatus || c.evidenceStatus === 'verified').length,
+    verified: params.codes.filter((c) => c.evidenceStatus === 'verified').length,
     partial: params.codes.filter((c) => c.evidenceStatus === 'partial').length,
-    missing: params.codes.filter((c) => c.evidenceStatus === 'missing_evidence').length,
+    missing: params.codes.filter((c) => !c.evidenceStatus || c.evidenceStatus === 'missing_evidence').length,
   };
 
   const blockers: string[] = [];
@@ -211,9 +211,11 @@ export function evaluateClientAuditor(params: {
     blockers.push(`Non-billable code(s) present: ${nonBillable.join(', ')}.`);
   }
 
-  const missingEvidenceCodes = params.codes.filter((c) => c.evidenceStatus === 'missing_evidence').map((c) => c.code);
+  const missingEvidenceCodes = params.codes
+    .filter((c) => !c.evidenceStatus || c.evidenceStatus === 'missing_evidence')
+    .map((c) => c.code);
   if (missingEvidenceCodes.length > 0) {
-    warnings.push(`Missing traceable source evidence for ${missingEvidenceCodes.join(', ')} — human review required.`);
+    warnings.push(`Missing or unvalidated source evidence for ${missingEvidenceCodes.join(', ')} — human review required.`);
   }
   const partialEvidenceCodes = params.codes.filter((c) => c.evidenceStatus === 'partial').map((c) => c.code);
   if (partialEvidenceCodes.length > 0) {
@@ -302,10 +304,10 @@ export function evaluateClientAuditor(params: {
       warnings.push(`AI flagged ${rev.join(', ')} for specificity or accuracy review.`);
     }
     const unverifiedAiQuotes = reconciled.verifications
-      .filter((v) => v.verdict === 'supported' && v.quoteVerified === false)
+      .filter((v) => v.verdict === 'supported' && v.quoteVerified !== true)
       .map((v) => v.code);
     if (unverifiedAiQuotes.length > 0) {
-      warnings.push(`AI quote(s) not matched verbatim in note for ${unverifiedAiQuotes.join(', ')} — manual review required.`);
+      warnings.push(`AI quote(s) not verified verbatim in note for ${unverifiedAiQuotes.join(', ')} — manual review required.`);
     }
     const highIssues = (ai.issues ?? []).filter((i) => i.severity === 'high');
     if (highIssues.length > 0) {
@@ -338,6 +340,19 @@ export function evaluateClientAuditor(params: {
       requiresOverride: true,
       summary: `${warnings.length} review item(s) remain before clean sign-off.`,
       reasons: warnings,
+      coverage,
+      evidenceSummary,
+    };
+  }
+
+  // Final belt-and-suspenders gate: never pass without complete evidence validation
+  if (evidenceSummary.total === 0 || evidenceSummary.verified < evidenceSummary.total) {
+    return {
+      status: 'review_queries',
+      canSignOffCleanly: false,
+      requiresOverride: true,
+      summary: 'Evidence validation is incomplete — human review required.',
+      reasons: ['Every assigned code must pass verbatim evidence verification before clean approval.'],
       coverage,
       evidenceSummary,
     };

@@ -448,10 +448,6 @@ async function startServer() {
           }))
       : [];
 
-    if (!noteText.trim()) {
-      res.status(400).json({ error: 'Load or paste a clinical note before starting chart chat.' });
-      return;
-    }
     if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
       res.status(400).json({ error: 'Enter a question for the AI coding assistant.' });
       return;
