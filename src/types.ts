@@ -152,13 +152,77 @@ export interface AiClinicalFinding {
   coveredByLocal?: boolean;
 }
 
+export interface AiCodeVerification {
+  code: string;
+  verdict: 'supported' | 'needs_specificity' | 'questionable' | 'unsupported';
+  reason: string;
+  evidenceQuote: string;
+  suggestion: string;
+}
+
+export interface AiAuditIssue {
+  id: string;
+  severity: 'high' | 'medium' | 'low';
+  category: 'missing_code' | 'specificity' | 'sequencing' | 'conflict' | 'negation_risk' | 'documentation_gap';
+  title: string;
+  detail: string;
+  relatedCode?: string;
+  evidenceQuote: string;
+}
+
+export interface AiAuditSuggestion {
+  id: string;
+  priority: 'high' | 'medium' | 'low';
+  title: string;
+  action: string;
+  suggestedCode?: string;
+  suggestedCodeStatus?: 'billable' | 'header_only' | 'unknown';
+  suggestedCodeDescription?: string;
+  queryDraft?: string;
+}
+
 export interface AiClinicalAnalysis {
   provider: 'gemini';
   model: string;
   status: 'completed' | 'unconfigured' | 'unavailable' | 'invalid_response';
+  overallVerdict?: 'aligned' | 'needs_review' | 'issues_found';
+  summary?: string;
+  codeVerifications?: AiCodeVerification[];
+  issues?: AiAuditIssue[];
+  suggestions?: AiAuditSuggestion[];
   findings: AiClinicalFinding[];
   limitations: string[];
   elapsedMs: number;
+}
+
+export interface AiChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  referencedCodes?: Array<{
+    code: string;
+    status: 'billable' | 'header_only' | 'unknown';
+    shortDesc?: string;
+  }>;
+  actionItems?: string[];
+  followUpPrompts?: string[];
+  createdAt: string;
+}
+
+export interface AiChatResponse {
+  provider: 'gemini';
+  model: string;
+  status: 'completed' | 'unconfigured' | 'unavailable' | 'invalid_response';
+  reply: string;
+  referencedCodes: Array<{
+    code: string;
+    status: 'billable' | 'header_only' | 'unknown';
+    shortDesc?: string;
+  }>;
+  actionItems: string[];
+  followUpPrompts: string[];
+  elapsedMs: number;
+  error?: string;
 }
 
 export interface BenchmarkCaseResult {

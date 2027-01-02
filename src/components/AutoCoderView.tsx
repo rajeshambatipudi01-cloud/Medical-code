@@ -14,8 +14,11 @@ import {
   Search,
   X,
   Plus,
+  MessageSquare,
 } from 'lucide-react';
 import type {
+  AiChatMessage,
+  AiChatResponse,
   AiClinicalAnalysis,
   AppMeta,
   CodedDiagnosis,
@@ -29,6 +32,7 @@ import { extractTextFromFile } from '../lib/fileExtract.ts';
 import { downloadTextFile, escapeCsvCell } from '../lib/exportUtils.ts';
 import { authFetch } from '../lib/authFetch.ts';
 import { Icd11CodingToolView } from './Icd11CodingToolView.tsx';
+import { AiReviewPanel, type AiPanelMode } from './AiReviewPanel.tsx';
 
 interface AutoCoderViewProps {
   meta: AppMeta | null;
@@ -39,6 +43,8 @@ interface AutoCoderViewProps {
 }
 
 type ResultTab = 'diagnoses' | 'queries' | 'rules' | 'excluded' | 'ai';
+type SourceViewMode = 'edit' | 'evidence';
+type DiagnosisFilter = 'all' | 'specific' | 'combination' | 'default' | 'query';
 
 const METHOD_LABELS: Record<CodedDiagnosis['method'], string> = {
   clinical_rule: 'Specific clinical rule',
@@ -76,6 +82,12 @@ export function AutoCoderView({
   const [manualValidation, setManualValidation] = useState<ManualCodeValidationResult | null>(null);
   const [validatingCodes, setValidatingCodes] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [sourceMode, setSourceMode] = useState<SourceViewMode>('edit');
+  const [diagnosisFilter, setDiagnosisFilter] = useState<DiagnosisFilter>('all');
+  const [aiPanelMode, setAiPanelMode] = useState<AiPanelMode>('audit');
+  const [chatMessages, setChatMessages] = useState<AiChatMessage[]>([]);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -118,11 +130,14 @@ export function AutoCoderView({
       }
       setResult(data as CodingResponse);
       setAiResult(null);
+      setChatMessages([]);
+      setChatError(null);
       setExtraCodes([]);
       setManualValidation(null);
       setValidationError(null);
       setExpandedCode((data as CodingResponse).codes[0]?.code ?? null);
       setActiveTab('diagnoses');
+      setDiagnosisFilter('all');
     } catch {
       setError('Network error while connecting to the coding server.');
     } finally {
@@ -190,13 +205,28 @@ export function AutoCoderView({
     }
     setError(null);
     setLoadingAi(true);
+    setAiPanelMode('audit');
     setActiveTab('ai');
     try {
-      const localDescriptions = (result?.codes ?? []).map((c) => `${c.code} ${c.description}`);
+      const localCodes = (result?.codes ?? []).map((c) => ({
+        code: c.code,
+        description: c.description,
+        role: c.role,
+        method: c.method,
+        verbatimQuote: c.verbatimQuote,
+        rationale: c.rationale,
+      }));
+      const localDescriptions = localCodes.map((c) => `${c.code} ${c.description}`);
       const resp = await authFetch('/api/ai/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ noteText, localDescriptions }),
+        body: JSON.stringify({
+          noteText,
+          jurisdiction,
+          localDescriptions,
+          localCodes,
+          tabularIssues: result?.tabularValidationIssues ?? [],
+        }),
       });
       const data = await resp.json();
       if (!resp.ok) {
@@ -208,6 +238,66 @@ export function AutoCoderView({
       setError('Network error while running AI evidence verification.');
     } finally {
       setLoadingAi(false);
+    }
+  };
+
+  const sendChartChat = async (prompt: string) => {
+    const trimmed = prompt.trim();
+    if (!trimmed || !noteText.trim() || chatLoading) return;
+    setChatError(null);
+    setAiPanelMode('chat');
+    setActiveTab('ai');
+
+    const userMsg: AiChatMessage = {
+      id: `chat-u-${Date.now()}`,
+      role: 'user',
+      content: trimmed,
+      createdAt: new Date().toISOString(),
+    };
+    const nextHistory = [...chatMessages, userMsg];
+    setChatMessages(nextHistory);
+    setChatLoading(true);
+
+    try {
+      const localCodes = (result?.codes ?? []).map((c) => ({
+        code: c.code,
+        description: c.description,
+        role: c.role,
+        method: c.method,
+        verbatimQuote: c.verbatimQuote,
+        rationale: c.rationale,
+      }));
+      const resp = await authFetch('/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          noteText,
+          jurisdiction,
+          messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+          localCodes,
+          tabularIssues: result?.tabularValidationIssues ?? [],
+          auditSummary: aiResult?.summary,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as Partial<AiChatResponse>;
+      if (!resp.ok || data.status !== 'completed' || !data.reply) {
+        setChatError(data.error ?? 'Unable to get a response from AI chart chat.');
+        return;
+      }
+      const assistantMsg: AiChatMessage = {
+        id: `chat-a-${Date.now()}`,
+        role: 'assistant',
+        content: data.reply,
+        referencedCodes: data.referencedCodes ?? [],
+        actionItems: data.actionItems ?? [],
+        followUpPrompts: data.followUpPrompts ?? [],
+        createdAt: new Date().toISOString(),
+      };
+      setChatMessages((prev) => [...prev, assistantMsg]);
+    } catch {
+      setChatError('Network error while contacting AI chart chat.');
+    } finally {
+      setChatLoading(false);
     }
   };
 
@@ -280,6 +370,89 @@ export function AutoCoderView({
     return aiResult.findings.filter((f) => f.status === 'active' && f.coveredByLocal === false).length;
   }, [aiResult]);
 
+  const combinationCount = useMemo(() => {
+    if (!result) return 0;
+    return result.codes.filter((c) => c.method === 'combination_rule').length;
+  }, [result]);
+
+  const filteredDiagnoses = useMemo(() => {
+    if (!result) return [];
+    if (diagnosisFilter === 'all') return result.codes;
+    if (diagnosisFilter === 'specific') return result.codes.filter((c) => c.method === 'clinical_rule' || c.method === 'medication_rule');
+    if (diagnosisFilter === 'combination') return result.codes.filter((c) => c.method === 'combination_rule');
+    if (diagnosisFilter === 'default') return result.codes.filter((c) => c.method === 'guideline_default');
+    return result.codes.filter((c) => Boolean(c.queryHint));
+  }, [result, diagnosisFilter]);
+
+  const lineEvidenceMap = useMemo(() => {
+    const map = new Map<string, CodedDiagnosis[]>();
+    if (!result) return map;
+    for (const c of result.codes) {
+      const parts = c.verbatimQuote
+        .split(' · ')
+        .map((p) => p.replace(/\[Page\s+\d+[^\]]*\]/gi, '').trim().toLowerCase())
+        .filter(Boolean);
+      for (const part of parts) {
+        const list = map.get(part) ?? [];
+        if (!list.some((existing) => existing.code === c.code)) {
+          list.push(c);
+          map.set(part, list);
+        }
+      }
+    }
+    return map;
+  }, [result]);
+
+  const handleCopyAllCodes = () => {
+    if (!result || result.codes.length === 0) return;
+    void copyText('all-codes', result.codes.map((c) => c.code).join(', '));
+  };
+
+  const renderNoteLineWithExclusions = (lineText: string) => {
+    if (!result || result.excludedForSafety.length === 0) return lineText;
+    const normalizedLine = lineText.replace(/\[Page\s+\d+[^\]]*\]/gi, '').trim().toLowerCase();
+    const matchingExcluded = result.excludedForSafety.filter((ex) => {
+      const quoteMatch = ex.verbatimQuote.replace(/\[Page\s+\d+[^\]]*\]/gi, '').trim().toLowerCase() === normalizedLine;
+      return quoteMatch && ex.phrase.trim().length > 0;
+    });
+    if (matchingExcluded.length === 0) return lineText;
+
+    const lower = lineText.toLowerCase();
+    const ranges: Array<{ start: number; end: number; reason: string; status: string }> = [];
+    for (const ex of matchingExcluded) {
+      const idx = lower.indexOf(ex.phrase.toLowerCase());
+      if (idx !== -1) {
+        ranges.push({
+          start: idx,
+          end: idx + ex.phrase.length,
+          reason: ex.reason,
+          status: ex.status.replace('_', ' '),
+        });
+      }
+    }
+    if (ranges.length === 0) return lineText;
+    ranges.sort((a, b) => a.start - b.start);
+
+    const nodes: React.ReactNode[] = [];
+    let cursor = 0;
+    ranges.forEach((r, i) => {
+      if (r.start < cursor) return;
+      if (r.start > cursor) nodes.push(lineText.slice(cursor, r.start));
+      nodes.push(
+        <span
+          key={`${r.start}-${i}`}
+          title={`Excluded (${r.status}): ${r.reason}`}
+          className="rounded-sm bg-amber-100/80 dark:bg-amber-950/50 px-0.5 line-through decoration-amber-600/70 text-ink-muted"
+        >
+          {lineText.slice(r.start, r.end)}
+        </span>,
+      );
+      cursor = r.end;
+    });
+    if (cursor < lineText.length) nodes.push(lineText.slice(cursor));
+    return nodes;
+  };
+
   return (
     <div className="space-y-5">
       {/* Compact Workspace Header */}
@@ -328,6 +501,7 @@ export function AutoCoderView({
               setJurisdiction('IN');
               setError(null);
               setSignedBanner(null);
+              setSourceMode('edit');
             }}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               jurisdiction === 'IN'
@@ -359,7 +533,31 @@ export function AutoCoderView({
         {/* Left Pane: Input & Evidence Source */}
         <section className="xl:col-span-5 rounded-xl border border-line bg-surface">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
-            <span className="text-sm font-semibold text-ink">Source Documentation</span>
+            <div className="flex items-center gap-3">
+              <span className="text-sm font-semibold text-ink">Source Documentation</span>
+              {jurisdiction === 'US' && result && (
+                <div className="inline-flex items-center gap-0.5 rounded-md bg-surface-muted p-0.5 border border-line" role="group" aria-label="Source view mode">
+                  <button
+                    type="button"
+                    onClick={() => setSourceMode('edit')}
+                    className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      sourceMode === 'edit' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    Edit Note
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSourceMode('evidence')}
+                    className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      sourceMode === 'evidence' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    Highlight Evidence
+                  </button>
+                </div>
+              )}
+            </div>
             <div className="flex items-center gap-2">
               <input
                 ref={fileInputRef}
@@ -420,6 +618,9 @@ export function AutoCoderView({
                     setSourceType('text');
                     setPageCount(1);
                     setSignedBanner(null);
+                    setSourceMode('edit');
+                    setChatMessages([]);
+                    setChatError(null);
                   }}
                   className="rounded-md px-2 py-1 text-xs font-medium text-ink-secondary hover:bg-surface-muted hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
@@ -443,25 +644,100 @@ export function AutoCoderView({
               </div>
             )}
 
-            <label className="block">
-              <span className="sr-only">Clinical note text</span>
-              <textarea
-                value={noteText}
-                onChange={(e) => {
-                  setNoteText(e.target.value);
-                  setSourceType('text');
-                }}
-                rows={16}
-                placeholder="Paste synthetic home-health assessment, medication list, wound notes, or plan of care..."
-                className="w-full resize-y rounded-lg border border-line bg-canvas p-3.5 font-mono text-[13px] leading-relaxed text-ink placeholder:text-ink-muted focus:border-accent"
-              />
-            </label>
+            {sourceMode === 'evidence' && result && jurisdiction === 'US' ? (
+              <div className="max-h-[420px] overflow-y-auto rounded-lg border border-line bg-canvas p-3 font-mono text-[12.5px] leading-relaxed">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2 font-sans text-[11px] text-ink-muted">
+                  <span>Click any highlighted code to inspect its rationale</span>
+                  <span>
+                    <span className="inline-block h-2 w-2 rounded-xs bg-accent/70 mr-1 align-middle" aria-hidden="true" />
+                    Active evidence
+                    <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
+                    <span className="inline-block h-2 w-2 rounded-xs bg-amber-400/70 mr-1 align-middle" aria-hidden="true" />
+                    Excluded trap
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {noteText.split(/\r?\n/).map((line, idx) => {
+                    const key = line.replace(/\[Page\s+\d+[^\]]*\]/gi, '').trim().toLowerCase();
+                    const matchedCodes = key ? (lineEvidenceMap.get(key) ?? []) : [];
+                    const isFocused = matchedCodes.some((c) => c.code === expandedCode);
+                    return (
+                      <div
+                        key={idx}
+                        className={`flex items-start gap-2.5 rounded px-2 py-0.5 transition-colors ${
+                          isFocused
+                            ? 'bg-accent-soft ring-1 ring-inset ring-accent/40'
+                            : matchedCodes.length > 0
+                              ? 'bg-accent-soft/45'
+                              : ''
+                        }`}
+                      >
+                        <span className="w-6 shrink-0 select-none text-right text-[11px] text-ink-muted tabular-nums">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0 flex-1 break-words text-ink">
+                          {line.trim() ? renderNoteLineWithExclusions(line) : <span className="select-none">&nbsp;</span>}
+                          {matchedCodes.length > 0 && (
+                            <span className="ml-2 inline-flex flex-wrap items-center gap-x-1.5 align-baseline font-sans text-[11px]">
+                              {matchedCodes.map((mc) => (
+                                <button
+                                  key={mc.code}
+                                  type="button"
+                                  onClick={() => {
+                                    setExpandedCode(mc.code);
+                                    setActiveTab('diagnoses');
+                                    setDiagnosisFilter('all');
+                                  }}
+                                  className={`font-mono font-semibold underline underline-offset-2 cursor-pointer ${
+                                    expandedCode === mc.code
+                                      ? 'text-accent-ink decoration-accent'
+                                      : 'text-accent-ink/85 decoration-accent/40 hover:text-ink'
+                                  }`}
+                                >
+                                  {mc.code}
+                                </button>
+                              ))}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <label className="block">
+                <span className="sr-only">Clinical note text</span>
+                <textarea
+                  value={noteText}
+                  onChange={(e) => {
+                    setNoteText(e.target.value);
+                    setSourceType('text');
+                  }}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && jurisdiction === 'US' && noteText.trim() && !loadingCode) {
+                      e.preventDefault();
+                      void runCoding();
+                    }
+                  }}
+                  rows={16}
+                  placeholder="Paste synthetic home-health assessment, medication list, wound notes, or plan of care..."
+                  className="w-full resize-y rounded-lg border border-line bg-canvas p-3.5 font-mono text-[13px] leading-relaxed text-ink placeholder:text-ink-muted focus:border-accent"
+                />
+              </label>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="text-xs text-ink-muted tabular-nums">
                 {noteText.trim() ? `${noteText.trim().split(/\s+/).length} words` : 'Empty note'}
                 <span className="mx-1.5 text-line-strong" aria-hidden="true">·</span>
                 {sourceType.toUpperCase()} · {pageCount} pg
+                {jurisdiction === 'US' && sourceMode === 'edit' && (
+                  <>
+                    <span className="mx-1.5 text-line-strong" aria-hidden="true">·</span>
+                    <span className="font-mono text-[11px]">Ctrl/⌘ + Enter to run</span>
+                  </>
+                )}
               </span>
               <div className="flex items-center gap-2">
                 {jurisdiction === 'US' ? (
@@ -473,7 +749,19 @@ export function AutoCoderView({
                       className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
-                      {loadingAi ? 'Verifying...' : 'Verify with AI'}
+                      {loadingAi ? 'Auditing...' : 'AI Audit'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAiPanelMode('chat');
+                        setActiveTab('ai');
+                      }}
+                      disabled={!noteText.trim()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 py-2 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      Chat
                     </button>
                     <button
                       type="button"
@@ -503,7 +791,7 @@ export function AutoCoderView({
               onAddPlaybook={onAddPlaybook}
               onExpandFull={onOpenIcd11}
             />
-          ) : !result && !loadingCode && !loadingAi && !aiResult ? (
+          ) : !result && !loadingCode && !loadingAi && !aiResult && chatMessages.length === 0 && activeTab !== 'ai' ? (
             <div className="rounded-xl border border-line bg-surface px-6 py-14 text-center">
               <FileText className="mx-auto h-8 w-8 text-ink-muted" />
               <h2 className="mt-3 text-base font-semibold text-ink">Ready to verify your note</h2>
@@ -562,6 +850,10 @@ export function AutoCoderView({
                       <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
                       <span>Comorbidity tier: {result.pdgmAnalysis.comorbidityTier}</span>
                       <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
+                      <span className="tabular-nums">{combinationCount} combo rule{combinationCount === 1 ? '' : 's'}</span>
+                      <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
+                      <span className="tabular-nums">{result.excludedForSafety.length} trap{result.excludedForSafety.length === 1 ? '' : 's'} excluded</span>
+                      <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
                       <span className={result.auditorStatus === 'ready' ? 'text-emerald-700 dark:text-emerald-400 font-medium' : result.auditorStatus === 'review_queries' ? 'text-amber-700 dark:text-amber-400 font-medium' : 'text-ink-muted'}>
                         {result.auditorStatus === 'ready'
                           ? 'Ready for sign-off'
@@ -570,7 +862,16 @@ export function AutoCoderView({
                             : 'India isolation active'}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleCopyAllCodes}
+                        disabled={result.codes.length === 0}
+                        className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-muted disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {copiedKey === 'all-codes' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                        {copiedKey === 'all-codes' ? 'Copied' : 'Copy Codes'}
+                      </button>
                       <button
                         type="button"
                         onClick={handleExportCsv}
@@ -612,8 +913,10 @@ export function AutoCoderView({
                     {
                       id: 'ai' as ResultTab,
                       label: aiResult
-                        ? `AI Evidence (${aiResult.findings.length}${uncoveredAiCount ? ` · ${uncoveredAiCount} review` : ''})`
-                        : 'AI Evidence',
+                        ? `AI Audit & Chat (${(aiResult.issues?.length ?? 0) > 0 ? `${aiResult.issues!.length} issue${aiResult.issues!.length === 1 ? '' : 's'}` : `${aiResult.codeVerifications?.length || aiResult.findings.length}`}${uncoveredAiCount ? ` · ${uncoveredAiCount} review` : ''})`
+                        : chatMessages.length > 0
+                          ? `AI Audit & Chat (${chatMessages.length})`
+                          : 'AI Audit & Chat',
                     },
                   ].map((tab) => (
                     <button
@@ -634,12 +937,63 @@ export function AutoCoderView({
                 {/* Tab: Verified Diagnoses */}
                 {activeTab === 'diagnoses' && result && (
                   <div className="divide-y divide-line">
+                    {result.codes.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-canvas/50 px-4 py-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {(
+                            [
+                              { id: 'all', label: 'All', count: result.codes.length },
+                              {
+                                id: 'specific',
+                                label: 'Specific',
+                                count: result.codes.filter((c) => c.method === 'clinical_rule' || c.method === 'medication_rule').length,
+                              },
+                              { id: 'combination', label: 'Combos', count: combinationCount },
+                              {
+                                id: 'default',
+                                label: 'Defaults',
+                                count: result.codes.filter((c) => c.method === 'guideline_default').length,
+                              },
+                              {
+                                id: 'query',
+                                label: 'Needs query',
+                                count: result.codes.filter((c) => Boolean(c.queryHint)).length,
+                              },
+                            ] as Array<{ id: DiagnosisFilter; label: string; count: number }>
+                          ).map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => setDiagnosisFilter(item.id)}
+                              className={`rounded px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums cursor-pointer ${
+                                diagnosisFilter === item.id
+                                  ? 'bg-surface text-ink shadow-xs ring-1 ring-inset ring-line'
+                                  : 'text-ink-muted hover:text-ink hover:bg-surface-muted'
+                              }`}
+                            >
+                              {item.label} <span className="text-ink-muted">{item.count}</span>
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSourceMode(sourceMode === 'evidence' ? 'edit' : 'evidence')}
+                          className="text-[11px] font-medium text-accent-ink hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          {sourceMode === 'evidence' ? 'Back to note editor' : 'Highlight in note'}
+                        </button>
+                      </div>
+                    )}
                     {result.codes.length === 0 ? (
                       <div className="p-8 text-center text-sm text-ink-muted">
                         {result.auditorSummary}
                       </div>
+                    ) : filteredDiagnoses.length === 0 ? (
+                      <div className="p-8 text-center text-sm text-ink-muted">
+                        No codes match the current filter.
+                      </div>
                     ) : (
-                      result.codes.map((c) => {
+                      filteredDiagnoses.map((c) => {
                         const isOpen = expandedCode === c.code;
                         return (
                           <div key={c.code} className="transition-colors hover:bg-surface-muted/40">
@@ -956,98 +1310,34 @@ export function AutoCoderView({
                   </div>
                 )}
 
-                {/* Tab: Optional Gemini AI Evidence Verification */}
+                {/* Tab: Upgraded AI Code Verification, Issue Analysis & Chart Chat */}
                 {activeTab === 'ai' && (
-                  <div className="p-4">
-                    {loadingAi ? (
-                      <div className="space-y-3 py-6 text-center">
-                        <p className="text-sm font-medium text-ink">Running AI evidence verification ({meta?.aiModel ?? 'gemini-helium'})...</p>
-                        <p className="text-xs text-ink-muted">Extracting line-by-line clinical facts, negations, and coding questions without assigning codes.</p>
-                      </div>
-                    ) : !aiResult ? (
-                      <div className="py-8 text-center">
-                        <Sparkles className="mx-auto h-7 w-7 text-ink-muted" />
-                        <p className="mt-2.5 text-sm font-semibold text-ink">Cross-check local rules with Gemini AI</p>
-                        <p className="mx-auto mt-1 max-w-md text-xs text-ink-muted">
-                          AI extracts verbatim active, negated, historical, and uncertain findings so you can spot anything missed by deterministic rules.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => void runAiVerification()}
-                          className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          <Sparkles className="h-3.5 w-3.5" />
-                          Run AI Evidence Check
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-                          <span>
-                            Status: <span className="font-medium text-ink">{aiResult.status}</span>
-                            <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
-                            Model: <span className="font-mono">{aiResult.model}</span>
-                            <span className="mx-2 text-line-strong" aria-hidden="true">·</span>
-                            <span className="font-mono tabular-nums">{(aiResult.elapsedMs / 1000).toFixed(1)}s</span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void runAiVerification()}
-                            className="text-accent-ink hover:underline cursor-pointer"
-                          >
-                            Re-run
-                          </button>
-                        </div>
-
-                        {aiResult.findings.length > 0 && (
-                          <div className="divide-y divide-line border border-line rounded-lg overflow-hidden">
-                            {aiResult.findings.map((f, idx) => (
-                              <div key={`${f.concept}-${idx}`} className="p-3.5 space-y-1.5 bg-surface">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex flex-wrap items-baseline gap-2">
-                                    <span className="text-sm font-medium text-ink">{f.concept}</span>
-                                    <span className="text-xs text-ink-muted">
-                                      {f.status}
-                                      {f.status === 'active' && f.coveredByLocal === true && ' · Matched locally'}
-                                      {f.status === 'active' && f.coveredByLocal === false && (
-                                        <span className="text-amber-700 dark:text-amber-400 font-medium"> · Review in FY2027</span>
-                                      )}
-                                    </span>
-                                  </div>
-                                  {f.status === 'active' && f.coveredByLocal === false && (
-                                    <button
-                                      type="button"
-                                      onClick={() => onJumpToExplorer(f.normalizedConcept)}
-                                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-accent-ink hover:bg-accent-soft whitespace-nowrap shrink-0 cursor-pointer"
-                                    >
-                                      <Search className="h-3 w-3" />
-                                      Lookup
-                                    </button>
-                                  )}
-                                </div>
-                                {f.evidence[0] && (
-                                  <p className="font-mono text-xs text-ink-muted">
-                                    {f.evidence[0].pageOrLine ? `[${f.evidence[0].pageOrLine}] ` : ''}“{f.evidence[0].exactText}”
-                                  </p>
-                                )}
-                                {f.codingQuestions.map((q, qIdx) => (
-                                  <p key={qIdx} className="text-xs text-amber-800 dark:text-amber-300">
-                                    Question: {q}
-                                  </p>
-                                ))}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        <div className="space-y-1 text-xs text-ink-muted">
-                          {aiResult.limitations.map((lim, i) => (
-                            <p key={i}>{lim}</p>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                  <AiReviewPanel
+                    aiModel={meta?.aiModel ?? 'gemini-helium'}
+                    noteText={noteText}
+                    jurisdiction={jurisdiction}
+                    result={result}
+                    aiResult={aiResult}
+                    loadingAi={loadingAi}
+                    onRunAudit={() => void runAiVerification()}
+                    chatMessages={chatMessages}
+                    chatLoading={chatLoading}
+                    chatError={chatError}
+                    onSendChat={(prompt) => void sendChartChat(prompt)}
+                    onClearChat={() => {
+                      setChatMessages([]);
+                      setChatError(null);
+                    }}
+                    panelMode={aiPanelMode}
+                    onChangePanelMode={setAiPanelMode}
+                    onJumpToExplorer={onJumpToExplorer}
+                    onFocusDiagnosis={(code) => {
+                      setExpandedCode(code);
+                      setActiveTab('diagnoses');
+                      setDiagnosisFilter('all');
+                    }}
+                    onAddPlaybook={onAddPlaybook}
+                  />
                 )}
               </div>
             </>

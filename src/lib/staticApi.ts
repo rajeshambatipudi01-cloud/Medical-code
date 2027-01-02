@@ -113,10 +113,27 @@ export async function handleStaticApi(input: RequestInfo | URL, init: RequestIni
       model: 'gemini-helium',
       status: 'unconfigured',
       findings: [],
+      codeVerifications: [],
+      issues: [],
+      suggestions: [],
       elapsedMs: 0,
       limitations: [
         'Cloud Gemini AI requires the full server deployment and is disabled on static GitHub Pages. Local FY2027 coding rules and Tabular XML validation remain active.',
       ],
+    });
+  }
+
+  if (pathname === '/api/ai/chat') {
+    return jsonResponse({
+      provider: 'gemini',
+      model: 'gemini-helium',
+      status: 'unconfigured',
+      reply: '',
+      referencedCodes: [],
+      actionItems: [],
+      followUpPrompts: [],
+      elapsedMs: 0,
+      error: 'AI chart chat requires the full server deployment and is unavailable on static GitHub Pages.',
     });
   }
 

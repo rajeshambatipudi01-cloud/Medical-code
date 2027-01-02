@@ -91,12 +91,23 @@ test('benchmark suite achieves 100% micro precision, recall, F1, and safety avoi
 });
 
 test('cloud AI reports unconfigured gracefully when API key is missing', async () => {
+  const { chatWithClinicalAi } = await import('./clinicalAi.ts');
   const prev = process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_API_KEY;
   try {
     const out = await analyzeClinicalDocumentWithAi('Essential hypertension.');
     assert.equal(out.status, 'unconfigured');
     assert.equal(out.findings.length, 0);
+    assert.deepEqual(out.codeVerifications, []);
+
+    const chatOut = await chatWithClinicalAi({
+      noteText: 'Essential hypertension.',
+      messages: [{ role: 'user', content: 'Verify assigned codes' }],
+      icdIndex: index,
+    });
+    assert.equal(chatOut.status, 'unconfigured');
+    assert.equal(chatOut.referencedCodes.length, 0);
+    assert.ok(chatOut.error?.includes('GEMINI_API_KEY'));
   } finally {
     if (prev !== undefined) process.env.GEMINI_API_KEY = prev;
   }
@@ -377,5 +388,35 @@ test('parseCsvRows handles quoted commas, escaped quotes, and multi-line clinica
   assert.equal(rows[2][0], 'SYN-2');
 });
 
+test('expanded FY2027 home-health clinical rules emit verified billable codes and apply suppression', () => {
+  const res = runFullCodingPipeline(index, {
+    noteText: [
+      'Type 2 diabetes with peripheral angiopathy with gangrene.',
+      'Type 2 diabetes with diabetic autonomic neuropathy.',
+      'Mild intermittent asthma.',
+      'BPH with LUTS.',
+      'Chronic venous insufficiency.',
+      'Lymphedema.',
+      'Generalized weakness.',
+      'Hemiplegia following cerebral infarction affecting right dominant side.',
+      'Personal history of DVT.',
+      'Chronic kidney disease stage 3a.',
+      'Anemia.',
+      'Chronic pain.',
+      'Unsteadiness on feet.',
+    ].join('\n'),
+    jurisdiction: 'US',
+    serviceDate: '2026-10-15',
+  });
 
-
+  const codes = new Set(res.codes.map((c) => c.code));
+  const expected = ['E11.52', 'E11.43', 'E11.22', 'J45.20', 'N40.1', 'I87.2', 'I89.0', 'R53.1', 'I69.351', 'Z86.718', 'N18.31', 'D63.1', 'G89.29', 'R26.81'];
+  for (const code of expected) {
+    assert.ok(codes.has(code), `Expected ${code} in ${[...codes].join(', ')}`);
+    const entry = index.getByCode(code);
+    assert.ok(entry?.billable, `Expected ${code} to be billable in FY2027 TSV`);
+  }
+  for (const suppressed of ['E11.51', 'E11.42', 'E11.9', 'J45.909', 'N40.0', 'D64.9']) {
+    assert.ok(!codes.has(suppressed), `Expected ${suppressed} to be suppressed`);
+  }
+});

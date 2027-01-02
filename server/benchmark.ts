@@ -116,6 +116,37 @@ export const SYNTHETIC_BENCHMARK_CASES: BenchmarkCase[] = [
     expectedCodes: ['I11.0', 'I50.32'],
     forbiddenCodes: ['I10', 'L89.153'],
   },
+  {
+    id: 'hh-7',
+    title: 'CKD + Anemia, BPH/LUTS & Asthma Subtype',
+    noteText: [
+      'Assessment:',
+      'Chronic kidney disease stage 3b.',
+      'Anemia.',
+      'Benign prostatic hyperplasia with lower urinary tract symptoms.',
+      'Moderate persistent asthma.',
+      'Chronic venous insufficiency.',
+      'Lymphedema of bilateral legs.',
+      'No history of DVT.',
+    ].join('\n'),
+    expectedCodes: ['N18.32', 'D63.1', 'N40.1', 'J45.40', 'I87.2', 'I89.0'],
+    forbiddenCodes: ['D64.9', 'N40.0', 'J45.909', 'Z86.718'],
+  },
+  {
+    id: 'hh-8',
+    title: 'Post-Stroke Hemiplegia, T2DM Autonomic & DVT History',
+    noteText: [
+      'Assessment:',
+      'Hemiplegia following cerebral infarction affecting left non-dominant side.',
+      'Type 2 diabetes mellitus with diabetic autonomic neuropathy.',
+      'Personal history of DVT.',
+      'Chronic pain.',
+      'Unsteadiness on feet.',
+      'Rule out diabetic foot ulcer.',
+    ].join('\n'),
+    expectedCodes: ['I69.354', 'E11.43', 'Z86.718', 'G89.29', 'R26.81'],
+    forbiddenCodes: ['E11.42', 'E11.9', 'E11.621'],
+  },
 ];
 
 export function runBenchmarkSuite(index: Icd10CmIndexCore): BenchmarkSummary {

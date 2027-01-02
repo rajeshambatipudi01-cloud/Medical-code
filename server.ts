@@ -7,7 +7,8 @@ import { Icd10CmIndex } from './server/icdIndex.ts';
 import { runFullCodingPipeline } from './server/pipeline.ts';
 import { MAX_BULK_CHARTS, runBulkCodingPipeline, type BulkChartInput } from './server/bulkPipeline.ts';
 import { runBenchmarkSuite } from './server/benchmark.ts';
-import { analyzeClinicalDocumentWithAi } from './server/clinicalAi.ts';
+import { analyzeClinicalDocumentWithAi, chatWithClinicalAi, type AiChatInputMessage, type LocalCodeContextItem } from './server/clinicalAi.ts';
+import type { TabularValidationIssue } from './server/icdIndexCore.ts';
 import { AuthManager } from './server/auth.ts';
 import { calculateEmEstimate, type MdmLevel } from './server/emCalculator.ts';
 import { fetchWhoAccessToken, fetchWhoEntityDetails, getWhoClientConfig, isWhoOauthConfigured } from './server/whoIcd11.ts';
@@ -30,8 +31,29 @@ async function startServer() {
   );
 
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
   app.use(express.json({ limit: '5mb' }));
+
+  // Lightweight public health check for Docker / load balancers (no secrets or PII)
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      release: icdIndex.manifest.release,
+      totalRecords: icdIndex.totalRecords,
+      uptimeSec: Math.round(process.uptime()),
+    });
+  });
 
   // --- Auth Endpoints ---
   app.get('/api/auth/me', (req, res) => {
@@ -204,8 +226,40 @@ async function startServer() {
   app.post('/api/ai/analyze', auth.requireAuth, async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const noteText = typeof body.noteText === 'string' ? body.noteText : '';
+    const jurisdiction = body.jurisdiction === 'IN' ? 'IN' : 'US';
     const localDescriptions = Array.isArray(body.localDescriptions)
       ? body.localDescriptions.filter((x): x is string => typeof x === 'string').slice(0, 100)
+      : [];
+    const localCodes: LocalCodeContextItem[] = Array.isArray(body.localCodes)
+      ? body.localCodes
+          .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
+          .slice(0, 60)
+          .filter((x) => typeof x.code === 'string' && typeof x.description === 'string')
+          .map((x) => ({
+            code: String(x.code),
+            description: String(x.description),
+            role: typeof x.role === 'string' ? x.role : undefined,
+            method: typeof x.method === 'string' ? x.method : undefined,
+            verbatimQuote: typeof x.verbatimQuote === 'string' ? x.verbatimQuote : undefined,
+            rationale: typeof x.rationale === 'string' ? x.rationale : undefined,
+          }))
+      : [];
+    const tabularIssues: TabularValidationIssue[] = Array.isArray(body.tabularIssues)
+      ? body.tabularIssues
+          .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
+          .slice(0, 40)
+          .filter((x) => typeof x.code === 'string' && typeof x.message === 'string')
+          .map((x, idx) => ({
+            id: typeof x.id === 'string' ? x.id : `ti-${idx}`,
+            code: String(x.code),
+            relatedCode: typeof x.relatedCode === 'string' ? x.relatedCode : undefined,
+            severity: x.severity === 'error' || x.severity === 'warning' ? x.severity : 'info',
+            ruleType:
+              x.ruleType === 'Excludes1' || x.ruleType === 'CodeFirst' || x.ruleType === 'UseAdditionalCode'
+                ? x.ruleType
+                : 'CodeAlso',
+            message: String(x.message),
+          }))
       : [];
 
     if (!noteText.trim()) {
@@ -213,8 +267,84 @@ async function startServer() {
       return;
     }
 
-    const analysis = await analyzeClinicalDocumentWithAi(noteText, localDescriptions);
+    const analysis = await analyzeClinicalDocumentWithAi(noteText, {
+      localDescriptions,
+      localCodes,
+      tabularIssues,
+      jurisdiction,
+      icdIndex,
+    });
     res.json(analysis);
+  });
+
+  app.post('/api/ai/chat', auth.requireAuth, async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const noteText = typeof body.noteText === 'string' ? body.noteText : '';
+    const jurisdiction = body.jurisdiction === 'IN' ? 'IN' : 'US';
+    const auditSummary = typeof body.auditSummary === 'string' ? body.auditSummary : undefined;
+
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const messages: AiChatInputMessage[] = rawMessages
+      .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
+      .filter((x) => (x.role === 'user' || x.role === 'assistant') && typeof x.content === 'string')
+      .slice(-16)
+      .map((x) => ({
+        role: x.role as 'user' | 'assistant',
+        content: String(x.content),
+      }));
+
+    const localCodes: LocalCodeContextItem[] = Array.isArray(body.localCodes)
+      ? body.localCodes
+          .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
+          .slice(0, 60)
+          .filter((x) => typeof x.code === 'string' && typeof x.description === 'string')
+          .map((x) => ({
+            code: String(x.code),
+            description: String(x.description),
+            role: typeof x.role === 'string' ? x.role : undefined,
+            method: typeof x.method === 'string' ? x.method : undefined,
+            verbatimQuote: typeof x.verbatimQuote === 'string' ? x.verbatimQuote : undefined,
+            rationale: typeof x.rationale === 'string' ? x.rationale : undefined,
+          }))
+      : [];
+
+    const tabularIssues: TabularValidationIssue[] = Array.isArray(body.tabularIssues)
+      ? body.tabularIssues
+          .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
+          .slice(0, 40)
+          .filter((x) => typeof x.code === 'string' && typeof x.message === 'string')
+          .map((x, idx) => ({
+            id: typeof x.id === 'string' ? x.id : `ti-${idx}`,
+            code: String(x.code),
+            relatedCode: typeof x.relatedCode === 'string' ? x.relatedCode : undefined,
+            severity: x.severity === 'error' || x.severity === 'warning' ? x.severity : 'info',
+            ruleType:
+              x.ruleType === 'Excludes1' || x.ruleType === 'CodeFirst' || x.ruleType === 'UseAdditionalCode'
+                ? x.ruleType
+                : 'CodeAlso',
+            message: String(x.message),
+          }))
+      : [];
+
+    if (!noteText.trim()) {
+      res.status(400).json({ error: 'Load or paste a clinical note before starting chart chat.' });
+      return;
+    }
+    if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
+      res.status(400).json({ error: 'Enter a question for the AI coding assistant.' });
+      return;
+    }
+
+    const response = await chatWithClinicalAi({
+      noteText,
+      messages,
+      localCodes,
+      tabularIssues,
+      auditSummary,
+      jurisdiction,
+      icdIndex,
+    });
+    res.json(response);
   });
 
   app.get('/api/search', auth.requireAuth, (req, res) => {
@@ -311,8 +441,20 @@ async function startServer() {
 
   // Static vs Vite dev middleware
   if (isProd && fs.existsSync(path.join(rootDir, 'dist'))) {
-    app.use(express.static(path.join(rootDir, 'dist')));
+    app.use(
+      express.static(path.join(rootDir, 'dist'), {
+        index: false,
+        maxAge: '1y',
+        immutable: true,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
     app.get(/^(?!\/api).*/, (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(rootDir, 'dist', 'index.html'));
     });
   } else {
@@ -323,6 +465,21 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   }
+
+  // Global error handler — avoids leaking stack traces in production responses
+  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const statusCandidate = (err as { status?: number; type?: string })?.status;
+    if ((err as { type?: string })?.type === 'entity.parse.failed' || statusCandidate === 400) {
+      res.status(400).json({ error: 'Invalid JSON request body.' });
+      return;
+    }
+    if (statusCandidate === 413) {
+      res.status(413).json({ error: 'Request payload exceeds the 5 MB limit.' });
+      return;
+    }
+    console.error('Unhandled API error:', err instanceof Error ? err.message : 'Unknown error');
+    res.status(500).json({ error: 'An unexpected server error occurred.' });
+  });
 
   const httpServer = createHttpServer(app);
   httpServer.on('error', (err) => {

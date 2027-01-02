@@ -100,6 +100,14 @@ const SINGLE_LINE_RULES: PatternRule[] = [
     rationale: 'Explicitly documented Type 2 diabetes with hypoglycemia (no coma mentioned).',
   },
   {
+    id: 't2dm-autonomic-neuropathy',
+    pattern: /\b(?:type\s*2|t2dm|type\s*ii|dm2)\s*(?:diabetes(?:\s+mellitus)?)?\s+with\s+(?:diabetic\s+)?autonomic\s+(?:poly)?neuropathy\b|\bdiabetic\s+autonomic\s+(?:poly)?neuropathy\b/gi,
+    code: 'E11.43',
+    concept: 'Type 2 diabetes mellitus with diabetic autonomic (poly)neuropathy',
+    confidence: 96,
+    rationale: 'Explicitly documented diabetic autonomic neuropathy.',
+  },
+  {
     id: 't2dm-polyneuropathy',
     pattern: /\b(?:type\s*2|t2dm|type\s*ii|dm2)\s*(?:diabetes(?:\s+mellitus)?)?\s+with\s+(?:diabetic\s+)?polyneuropathy\b|\bdiabetic\s+polyneuropathy\b/gi,
     code: (_m, _full, ctx) => (ctx.hasT1dm && !ctx.hasT2dm ? 'E10.42' : 'E11.42'),
@@ -115,7 +123,7 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   },
   {
     id: 't2dm-neuropathy',
-    pattern: /\b(?:type\s*2|t2dm|type\s*ii|dm2)\s*(?:diabetes(?:\s+mellitus)?)?\s+with\s+(?:diabetic\s+)?(?:peripheral\s+)?neuropathy\b|\bdiabetic\s+(?:peripheral\s+)?neuropathy\b/gi,
+    pattern: /\b(?:type\s*2|t2dm|type\s*ii|dm2)\s*(?:diabetes(?:\s+mellitus)?)?\s+with\s+(?!autonomic\b)(?:diabetic\s+)?(?!autonomic\b)(?:peripheral\s+)?neuropathy\b|\bdiabetic\s+(?!autonomic\b)(?:peripheral\s+)?neuropathy\b/gi,
     code: (_m, _full, ctx) => (ctx.hasT1dm && !ctx.hasT2dm ? 'E10.42' : 'E11.42'),
     concept: (_m, code) =>
       code === 'E10.42'
@@ -123,6 +131,14 @@ const SINGLE_LINE_RULES: PatternRule[] = [
         : 'Type 2 diabetes mellitus with diabetic polyneuropathy',
     confidence: 93,
     rationale: 'Mapped under ICD-10-CM presumed causal link for diabetes with neuropathy.',
+  },
+  {
+    id: 't2dm-pad-gangrene',
+    pattern: /\b(?:type\s*2|t2dm|type\s*ii|dm2)\s*(?:diabetes(?:\s+mellitus)?)?\s+with\s+(?:diabetic\s+)?(?:peripheral\s+angiopathy|pad|pvd)\s+with\s+gangrene\b|\bdiabetic\s+(?:peripheral\s+angiopathy|gangrene)\b/gi,
+    code: 'E11.52',
+    concept: 'Type 2 diabetes mellitus with diabetic peripheral angiopathy with gangrene',
+    confidence: 97,
+    rationale: 'Explicitly documented diabetic peripheral angiopathy with gangrene (supersedes E11.51).',
   },
   {
     id: 't2dm-pad',
@@ -289,6 +305,40 @@ const SINGLE_LINE_RULES: PatternRule[] = [
     method: 'guideline_default',
     confidence: 92,
     rationale: 'Documented COPD without documented exacerbation or lower respiratory infection.',
+  },
+  {
+    id: 'asthma-mild-intermittent',
+    pattern: /\bmild\s+intermittent\s+asthma\b/gi,
+    code: 'J45.20',
+    concept: 'Mild intermittent asthma, uncomplicated',
+    confidence: 95,
+    rationale: 'Documented mild intermittent asthma without acute exacerbation or status asthmaticus.',
+  },
+  {
+    id: 'asthma-mild-persistent',
+    pattern: /\bmild\s+persistent\s+asthma\b/gi,
+    code: 'J45.30',
+    concept: 'Mild persistent asthma, uncomplicated',
+    confidence: 95,
+    rationale: 'Documented mild persistent asthma without acute exacerbation or status asthmaticus.',
+  },
+  {
+    id: 'asthma-moderate-persistent',
+    pattern: /\bmoderate\s+persistent\s+asthma\b/gi,
+    code: 'J45.40',
+    concept: 'Moderate persistent asthma, uncomplicated',
+    confidence: 95,
+    rationale: 'Documented moderate persistent asthma without acute exacerbation or status asthmaticus.',
+  },
+  {
+    id: 'asthma-unspec',
+    pattern: /\basthma\b/gi,
+    code: 'J45.909',
+    concept: 'Unspecified asthma, uncomplicated',
+    method: 'guideline_default',
+    confidence: 86,
+    rationale: 'Documented asthma without severity or persistence subtype.',
+    queryHint: 'Please specify asthma severity (mild intermittent, mild persistent, moderate persistent, or severe persistent) and whether complicated by acute exacerbation.',
   },
   {
     id: 'resp-fail-chronic-hypoxia',
@@ -492,6 +542,134 @@ const SINGLE_LINE_RULES: PatternRule[] = [
     confidence: 94,
     rationale: 'Presence of orthopedic joint implant with documented laterality.',
   },
+
+  // Urology, Vascular, Hematology & Stroke Sequelae
+  {
+    id: 'bph-with-luts',
+    pattern: /\b(?:benign\s+prostatic\s+hyperplasia|bph)\s+(?:with|w\/)\s+(?:lower\s+urinary\s+tract\s+symptoms|luts)\b/gi,
+    code: 'N40.1',
+    concept: 'Benign prostatic hyperplasia with lower urinary tract symptoms',
+    confidence: 96,
+    rationale: 'Explicitly documented BPH with lower urinary tract symptoms (pair specific symptom code such as R35.x/R33.x if documented).',
+  },
+  {
+    id: 'bph-bare',
+    pattern: /\b(?:benign\s+prostatic\s+hyperplasia|bph)\b/gi,
+    code: 'N40.0',
+    concept: 'Benign prostatic hyperplasia without lower urinary tract symptoms',
+    method: 'guideline_default',
+    confidence: 89,
+    rationale: 'Documented BPH without lower urinary tract symptoms mentioned.',
+    queryHint: 'Please clarify whether benign prostatic hyperplasia is accompanied by lower urinary tract symptoms (LUTS) such as nocturia, hesitancy, or incomplete emptying.',
+  },
+  {
+    id: 'venous-insufficiency',
+    pattern: /\b(?:chronic\s+)?(?:peripheral\s+)?venous\s+insufficiency\b/gi,
+    code: 'I87.2',
+    concept: 'Venous insufficiency (chronic) (peripheral)',
+    confidence: 94,
+    rationale: 'Documented chronic peripheral venous insufficiency.',
+  },
+  {
+    id: 'lymphedema',
+    pattern: /\blymphedema\b/gi,
+    code: 'I89.0',
+    concept: 'Lymphedema, not elsewhere classified',
+    confidence: 93,
+    rationale: 'Documented lymphedema (verify if postmastectomy I97.2 applies before final submission).',
+  },
+  {
+    id: 'hemiplegia-post-stroke-a',
+    pattern: /\b(?:hemiplegia|hemiparesis)\s+(?:and\s+(?:hemiparesis|hemiplegia)\s+)?(?:following|due\s+to|secondary\s+to|after|post)\s+(?:a\s+)?(?:cerebral\s+infarction|ischemic\s+stroke|cva|stroke)\s+(?:affecting|of|involving)\s+(?:the\s+)?(right|left)\s+(non[- ]?dominant|dominant)(?:\s+side)?\b/gi,
+    code: (m) => {
+      const side = m[1].toLowerCase();
+      const nonDom = /non/.test(m[2].toLowerCase());
+      if (side === 'right') return nonDom ? 'I69.353' : 'I69.351';
+      return nonDom ? 'I69.354' : 'I69.352';
+    },
+    concept: (_m, code) => {
+      const map: Record<string, string> = {
+        'I69.351': 'Hemiplegia and hemiparesis following cerebral infarction affecting right dominant side',
+        'I69.352': 'Hemiplegia and hemiparesis following cerebral infarction affecting left dominant side',
+        'I69.353': 'Hemiplegia and hemiparesis following cerebral infarction affecting right non-dominant side',
+        'I69.354': 'Hemiplegia and hemiparesis following cerebral infarction affecting left non-dominant side',
+      };
+      return map[code] ?? 'Hemiplegia following cerebral infarction';
+    },
+    confidence: 97,
+    rationale: 'Explicit stroke sequela hemiplegia/hemiparesis with documented laterality and dominance.',
+  },
+  {
+    id: 'hemiplegia-post-stroke-b',
+    pattern: /\b(right|left)\s+(non[- ]?dominant|dominant)\s+(?:side\s+)?(?:hemiplegia|hemiparesis)\s+(?:following|due\s+to|secondary\s+to|from|after|post)\s+(?:a\s+)?(?:cerebral\s+infarction|ischemic\s+stroke|cva|stroke)\b/gi,
+    code: (m) => {
+      const side = m[1].toLowerCase();
+      const nonDom = /non/.test(m[2].toLowerCase());
+      if (side === 'right') return nonDom ? 'I69.353' : 'I69.351';
+      return nonDom ? 'I69.354' : 'I69.352';
+    },
+    concept: (_m, code) => {
+      const map: Record<string, string> = {
+        'I69.351': 'Hemiplegia and hemiparesis following cerebral infarction affecting right dominant side',
+        'I69.352': 'Hemiplegia and hemiparesis following cerebral infarction affecting left dominant side',
+        'I69.353': 'Hemiplegia and hemiparesis following cerebral infarction affecting right non-dominant side',
+        'I69.354': 'Hemiplegia and hemiparesis following cerebral infarction affecting left non-dominant side',
+      };
+      return map[code] ?? 'Hemiplegia following cerebral infarction';
+    },
+    confidence: 97,
+    rationale: 'Explicit stroke sequela hemiplegia/hemiparesis with documented laterality and dominance.',
+  },
+  {
+    id: 'anemia-ckd-explicit',
+    pattern: /\banemia\s+(?:in|due\s+to|secondary\s+to|associated\s+with)\s+(?:ckd|chronic\s+kidney\s+disease)\b/gi,
+    code: 'D63.1',
+    concept: 'Anemia in chronic kidney disease',
+    method: 'combination_rule',
+    confidence: 96,
+    rationale: 'Explicitly documented anemia in chronic kidney disease (sequence N18.x prior to D63.1 when applicable).',
+  },
+  {
+    id: 'anemia-unspec',
+    pattern: /\banemia\b/gi,
+    code: (m) => {
+      const input = m.input ?? '';
+      const before = input.slice(Math.max(0, m.index - 28), m.index).toLowerCase();
+      if (/(?:iron[- ]deficiency|pernicious|vitamin\s+b12|folate|sickle\s+cell|aplastic|hemolytic|acute\s+blood\s+loss|posthemorrhagic|macrocytic|megaloblastic)\s+$/.test(before)) {
+        return null;
+      }
+      return 'D64.9';
+    },
+    concept: 'Anemia, unspecified',
+    method: 'guideline_default',
+    confidence: 88,
+    rationale: 'Documented anemia without specified etiology (automatically upgraded to D63.1 when paired with active CKD).',
+    queryHint: 'Please document the specific etiology of anemia (e.g., iron deficiency, chronic kidney disease, or blood loss) if clinically known.',
+  },
+  {
+    id: 'chronic-pain',
+    pattern: /\bchronic\s+pain\b/gi,
+    code: 'G89.29',
+    concept: 'Other chronic pain',
+    confidence: 92,
+    rationale: 'Documented chronic pain (pair with site-specific pain code when applicable).',
+  },
+  {
+    id: 'generalized-weakness',
+    pattern: /\b(?:generalized|muscle|overall|bilateral\s+lower\s+extremity)\s+weakness\b/gi,
+    code: 'R53.1',
+    concept: 'Weakness',
+    confidence: 89,
+    rationale: 'Documented weakness symptom supporting home-health skilled therapy/nursing need.',
+  },
+  {
+    id: 'unsteadiness-on-feet',
+    pattern: /\b(?:unsteadiness\s+on\s+feet|unsteady\s+gait)\b/gi,
+    code: 'R26.81',
+    concept: 'Unsteadiness on feet',
+    confidence: 92,
+    rationale: 'Documented unsteadiness on feet / unsteady gait.',
+  },
 ];
 
 export function runClinicalRules(noteText: string): {
@@ -681,6 +859,36 @@ export function runClinicalRules(noteText: string): {
     }
   }
 
+  // 4b) Personal history of DVT / venous thrombosis (explicitly codable as Z86.718, not excluded as historical)
+  const hxDvtRe = /\b(?:personal\s+)?(?:history\s+of|h\/o|hx\s+of|pmh\s+of)\s+(?:a\s+|an\s+|prior\s+|previous\s+)?(?:dvt|deep\s+vein\s+thrombosis|deep\s+venous\s+thrombosis|venous\s+thrombosis)\b/gi;
+  for (const line of lines) {
+    hxDvtRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = hxDvtRe.exec(line.clean)) !== null) {
+      const before = line.clean.slice(Math.max(0, m.index - 24), m.index).toLowerCase();
+      if (/\b(?:no|denies|negative\s+for|without|family)\s+$/.test(before)) {
+        excluded.push({
+          phrase: m[0],
+          status: before.includes('family') ? 'family_history' : 'negated',
+          reason: before.includes('family') ? 'Family history of DVT (not personal history Z86.718)' : 'Negated personal history of DVT',
+          sourceLocation: line.sourceLocation,
+          verbatimQuote: line.clean,
+        });
+        continue;
+      }
+      addFinding({
+        code: 'Z86.718',
+        concept: 'Personal history of other venous thrombosis and embolism',
+        method: 'clinical_rule',
+        confidence: 95,
+        status: 'active',
+        sourceLocation: line.sourceLocation,
+        verbatimQuote: line.clean,
+        rationale: 'Documented personal history of deep vein / venous thrombosis maps to Z86.718.',
+      });
+    }
+  }
+
   // 5) Official ICD-10-CM "With" Combination Rules
   const ckdFinding = findings.find((f) => f.code.startsWith('N18.'));
   const hfFinding = findings.find((f) => f.code.startsWith('I50.'));
@@ -761,12 +969,31 @@ export function runClinicalRules(noteText: string): {
     suppressed.add('I10');
   }
 
+  // Anemia + CKD -> D63.1 (replaces unspecified D64.9; retain N18.x)
+  const anemiaFinding = findings.find((f) => f.code === 'D64.9');
+  if (anemiaFinding && ckdFinding && !seenCodes.has('D63.1')) {
+    addFinding({
+      code: 'D63.1',
+      concept: 'Anemia in chronic kidney disease',
+      method: 'combination_rule',
+      confidence: 96,
+      status: 'active',
+      sourceLocation: anemiaFinding.sourceLocation,
+      verbatimQuote: `${anemiaFinding.verbatimQuote} · ${ckdFinding.verbatimQuote}`,
+      rationale: 'ICD-10-CM Alphabetic Index links unspecified anemia with CKD to D63.1 (replaces D64.9; sequence N18.x prior to D63.1).',
+    });
+  }
+
   // Suppress less-specific duplicates
+  if (findings.some((f) => f.code === 'D63.1')) suppressed.add('D64.9');
   if (findings.some((f) => f.code.startsWith('E11.') && f.code !== 'E11.9')) suppressed.add('E11.9');
+  if (findings.some((f) => f.code === 'E11.52')) suppressed.add('E11.51');
   if (findings.some((f) => f.code.startsWith('E10.') && f.code !== 'E10.9')) suppressed.add('E10.9');
   if (findings.some((f) => f.code.startsWith('I50.') && f.code !== 'I50.9')) suppressed.add('I50.9');
   if (findings.some((f) => f.code === 'J44.1' || f.code === 'J44.0')) suppressed.add('J44.9');
+  if (findings.some((f) => f.code.startsWith('J45.') && f.code !== 'J45.909')) suppressed.add('J45.909');
   if (findings.some((f) => f.code.startsWith('I48.') && f.code !== 'I48.91')) suppressed.add('I48.91');
+  if (findings.some((f) => f.code === 'N40.1')) suppressed.add('N40.0');
 
   return {
     findings: findings.filter((f) => !suppressed.has(f.code)),

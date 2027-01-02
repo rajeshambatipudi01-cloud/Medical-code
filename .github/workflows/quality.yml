@@ -39,3 +39,10 @@ jobs:
 
       - name: Build workbench
         run: npm run build
+
+      - name: Verify GitHub Pages static build
+        env:
+          GITHUB_PAGES: "true"
+          VITE_STATIC_MODE: "true"
+        run: npm run build
+

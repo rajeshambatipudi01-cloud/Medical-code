@@ -89,7 +89,13 @@ function parseCookies(cookieHeader: string | undefined): Record<string, string> 
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
     const val = part.slice(idx + 1).trim();
-    if (key) out[key] = decodeURIComponent(val);
+    if (key) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
+    }
   }
   return out;
 }
@@ -121,8 +127,9 @@ export class AuthManager {
   private sessions: StoredSession[] = [];
 
   constructor(dataDir: string) {
-    this.credPath = path.join(dataDir, '.admin-credential.json');
-    this.sessionsPath = path.join(dataDir, '.admin-sessions.json');
+    const stateDir = process.env.AUTH_STATE_DIR?.trim() || dataDir;
+    this.credPath = path.join(stateDir, '.admin-credential.json');
+    this.sessionsPath = path.join(stateDir, '.admin-sessions.json');
     this.loadSessions();
   }
 
@@ -192,6 +199,11 @@ export class AuthManager {
   public recordFailure(req: Request) {
     const key = getClientKey(req);
     const now = Date.now();
+    if (failedAttempts.size > 500) {
+      for (const [k, v] of failedAttempts.entries()) {
+        if (v.resetAt <= now) failedAttempts.delete(k);
+      }
+    }
     const rec = failedAttempts.get(key);
     if (!rec || rec.resetAt <= now) {
       failedAttempts.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
