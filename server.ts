@@ -14,6 +14,8 @@ import { runBenchmarkSuite } from './server/benchmark.ts';
 import type { BenchmarkCaseSpec } from './server/benchmark.ts';
 import {
   getWhoIcd11Status,
+  getWhoIcd11EctConfig,
+  getWhoIcd11AccessToken,
   checkWhoIcd11Health,
   searchWhoIcd11Mms,
   autocodeWhoIcd11Mms,
@@ -95,6 +97,29 @@ async function start() {
         note: who.note,
       },
     });
+  });
+
+  app.get('/api/india/ect-config', (_req, res) => {
+    const config = getWhoIcd11EctConfig();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(config);
+  });
+
+  app.get('/api/india/ect-token', async (_req, res) => {
+    const config = getWhoIcd11EctConfig();
+    if (!config.apiSecured || config.mode !== 'who_cloud') {
+      res.status(409).json({ error: 'WHO cloud authentication is not active for this ECT configuration.' });
+      return;
+    }
+    try {
+      const token = await getWhoIcd11AccessToken();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ token });
+    } catch (err) {
+      res.status(503).json({
+        error: err instanceof Error ? err.message : 'Could not obtain WHO access token.',
+      });
+    }
   });
 
   app.get('/api/india/status', (_req, res) => {
