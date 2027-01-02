@@ -8,6 +8,7 @@ import {
   type PdgmAnalysis,
 } from './pdgmEngine.ts';
 import { evaluateClientAuditor, type AuditorStatus } from './auditor.ts';
+import { verifyDiagnosisEvidence } from './evidence.ts';
 
 export interface ClinicianQuery {
   id: string;
@@ -170,6 +171,7 @@ export function runFullCodingPipeline(
     seen.add(rec.code);
 
     const siblings = index.getMoreSpecificSiblings(rec.code).slice(0, 4);
+    const trace = verifyDiagnosisEvidence(noteText, f.verbatimQuote);
     verifiedCodes.push({
       code: rec.code,
       description: rec.longDesc,
@@ -185,6 +187,9 @@ export function runFullCodingPipeline(
       pdgmGroup: classifyPdgmGroup(rec.code),
       queryHint: f.queryHint,
       moreSpecificOptions: siblings.map((s) => ({ code: s.code, shortDesc: s.shortDesc })),
+      evidenceStatus: trace.status,
+      evidenceIssues: trace.issues,
+      evidenceSegments: trace.segments,
     });
   }
 
@@ -192,6 +197,7 @@ export function runFullCodingPipeline(
     const rec = index.getByCode(m.zCode);
     if (!rec || !rec.billable || seen.has(rec.code)) continue;
     seen.add(rec.code);
+    const trace = verifyDiagnosisEvidence(noteText, m.verbatimQuote);
     verifiedCodes.push({
       code: rec.code,
       description: rec.longDesc,
@@ -205,6 +211,9 @@ export function runFullCodingPipeline(
       verbatimQuote: m.verbatimQuote,
       rationale: `Active medication/therapy evidence (${m.text}) supports reporting ${rec.code}.`,
       pdgmGroup: classifyPdgmGroup(rec.code),
+      evidenceStatus: trace.status,
+      evidenceIssues: trace.issues,
+      evidenceSegments: trace.segments,
     });
   }
 

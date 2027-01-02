@@ -30,10 +30,16 @@ const FAMILY_BEFORE_RE =
   /(?:^|[\s;,(:])(?:family\s+(?:history|hx)\s*(?:of|:)|fhx?\s*(?:of|:)|mother\s+(?:with|had)|father\s+(?:with|had)|sister\s+(?:with|had)|brother\s+(?:with|had)|parent\s+(?:with|had)|maternal\s+|paternal\s+)/i;
 
 const TRAILING_NEGATION_RE =
-  /^\s*(?:[,;:]?\s*(?:is|are|was|were|has\s+been)?\s*(?:ruled\s+out|excluded|unlikely|absent|negative|neg\b|not\s+present|not\s+confirmed|resolved|healed|inactive|precautions?|prevention|screen(?:ing)?|workup|prophylaxis|monitoring))\b/i;
+  /^\s*(?:[,;:]?\s*(?:is|are|was|were|has\s+been)?\s*(?:ruled\s+out|excluded|unlikely|absent|negative|neg\b|not\s+present|not\s+confirmed|resolved|healed|closed|inactive|intact\s+skin|precautions?|prevention|screen(?:ing)?|workup|prophylaxis|monitoring|protocol|bundle))\b/i;
 
 const TRAILING_UNCERTAIN_RE =
   /^\s*(?:\?|[,;]?\s*(?:unlikely|suspected|possible|probable|questionable|pending\s+confirmation|not\s+confirmed|vs\.?|versus))\b/i;
+
+const MEDICATION_STOPPED_BEFORE_RE =
+  /\b(?:discontinued|d\/c['’]?d?|dc['’]?d?|stopped|stop|held|hold|paused|weaned\s+off|tapered\s+off|off|completed|former|prior|previous|allergic\s+to|allergy\s+to|intolerant\s+to|intolerance\s+to|reaction\s+to|adverse\s+reaction\s+to|refused|non[- ]?adherent|short[- ]term|one[- ]time|single\s+dose)\s+(?:the\s+|a\s+|an\s+|to\s+|on\s+)?$/i;
+
+const MEDICATION_STOPPED_AFTER_RE =
+  /^\s*(?:\([^)]{0,24}\)\s*)?(?:[,;:\-—]?\s*(?:discontinued|d\/c['’]?d?|dc['’]?d?|stopped|held|on\s+hold|paused|weaned\s+off|tapered\s+off|completed|ended|finished|allergy|intolerance|bleeding|reaction|prn\s+only|short[- ]term|for\s+\d+\s+days?))\b/i;
 
 const MEDICATION_RULES: Array<{ pattern: RegExp; label: string; zCode: string }> = [
   { pattern: /\b(?:insulin|lantus|humalog|novolog|glargine|lispro|aspart|basaglar|tresiba)\b/i, label: 'Long-term insulin therapy', zCode: 'Z79.4' },
@@ -149,6 +155,43 @@ export function parseDocumentLines(noteText: string): ParsedLine[] {
   return result;
 }
 
+/**
+ * Classifies lines belonging to non-active sections (Family History, Differential / Rule-Out,
+ * Allergies) so neither diagnosis rules nor medication/therapy Z-codes emit false positives.
+ */
+export function buildNonActiveSectionMap(
+  lines: ParsedLine[],
+): Map<number, { status: AssertionStatus; reason: string }> {
+  const nonActiveSectionByLine = new Map<number, { status: AssertionStatus; reason: string }>();
+  let activeSection: { status: AssertionStatus; reason: string } | null = null;
+  for (const line of lines) {
+    const t = line.clean.trim();
+    if (/^(?:family\s+(?:medical\s+)?history|fhx)\s*:?\s*$/i.test(t)) {
+      activeSection = { status: 'family_history', reason: 'Inside Family History section' };
+      nonActiveSectionByLine.set(line.index, activeSection);
+      continue;
+    }
+    if (/^(?:differential(?:\s+diagnosis)?|rule\s*out(?:\s+diagnoses)?)\s*:?\s*$/i.test(t)) {
+      activeSection = { status: 'uncertain', reason: 'Inside Differential / Rule-Out section' };
+      nonActiveSectionByLine.set(line.index, activeSection);
+      continue;
+    }
+    if (/^(?:allergies|medication\s+allergies|drug\s+allergies|adverse\s+reactions?)\s*:?\s*$/i.test(t)) {
+      activeSection = { status: 'negated', reason: 'Inside Allergies section' };
+      nonActiveSectionByLine.set(line.index, activeSection);
+      continue;
+    }
+    if (/^(?:assessment|diagnoses|diagnosis|problem\s+list|active\s+problems|plan(?:\s+of\s+care)?|assessment\s*(?:and|&|\/)\s*plan|history\s+of\s+present\s+illness|hpi|medications?|current\s+medications?|physical\s+exam|review\s+of\s+systems|ros|wound\s+care|objective|subjective|vital\s+signs|vitals|labs?|start\s+of\s+care|skilled\s+nursing|pmh|past\s+medical\s+history)\s*:?\s*$/i.test(t)) {
+      activeSection = null;
+      continue;
+    }
+    if (activeSection) {
+      nonActiveSectionByLine.set(line.index, activeSection);
+    }
+  }
+  return nonActiveSectionByLine;
+}
+
 export function extractMedicationAndOasisEvidence(noteText: string): {
   medications: Array<ExtractedEvidence & { zCode: string }>;
   oasisCues: ExtractedEvidence[];
@@ -160,12 +203,30 @@ export function extractMedicationAndOasisEvidence(noteText: string): {
   const oasisCues: ExtractedEvidence[] = [];
   const seenCue = new Set<string>();
 
+  const nonActiveSectionByLine = buildNonActiveSectionMap(lines);
+
   for (const line of lines) {
+    const sectionGuard = nonActiveSectionByLine.get(line.index);
     for (const rule of MEDICATION_RULES) {
+      if (sectionGuard) continue;
       const m = rule.pattern.exec(line.clean);
       if (!m) continue;
-      const { status, reason } = isPrecededByStatus(line.clean, m.index);
+      const matchEnd = m.index + m[0].length;
+      const { status, reason } = isPrecededByStatus(line.clean, m.index, matchEnd);
       if (status !== 'active') continue;
+      const beforeMed = line.clean.slice(Math.max(0, m.index - 40), m.index);
+      const afterMed = line.clean.slice(matchEnd, Math.min(line.clean.length, matchEnd + 42));
+      if (MEDICATION_STOPPED_BEFORE_RE.test(beforeMed) || MEDICATION_STOPPED_AFTER_RE.test(afterMed)) {
+        continue;
+      }
+      // Guard oxygen Z99.81 against PRN / room-air / weaning statements
+      if (rule.zCode === 'Z99.81' && /\b(?:room\s+air|prn\s+only|wean(?:ing|ed)?|trial\s+off|no\s+longer\s+needs?)\b/i.test(`${beforeMed} ${afterMed}`)) {
+        continue;
+      }
+      // Guard long-term opiate Z79.891 against short-term post-op / PRN-only acute pain meds
+      if (rule.zCode === 'Z79.891' && /\b(?:prn|as\s+needed|post[- ]?op|acute|short[- ]term|rescue|breakthrough\s+only)\b/i.test(line.clean)) {
+        continue;
+      }
       if (seenZ.has(rule.zCode)) continue;
       seenZ.add(rule.zCode);
       medications.push({

@@ -25,6 +25,13 @@ export interface AiCandidateCoverage {
   allSupported: boolean;
 }
 
+export interface EvidenceSummary {
+  total: number;
+  verified: number;
+  partial: number;
+  missing: number;
+}
+
 export interface ClientAuditorEvaluation {
   status: AuditorStatus;
   canSignOffCleanly: boolean;
@@ -32,11 +39,13 @@ export interface ClientAuditorEvaluation {
   summary: string;
   reasons: string[];
   coverage: AiCandidateCoverage | null;
+  evidenceSummary: EvidenceSummary;
 }
 
 export interface MinimalCode {
   code: string;
   billable: boolean;
+  evidenceStatus?: 'verified' | 'partial' | 'missing_evidence';
 }
 
 export interface MinimalTabularIssue {
@@ -51,6 +60,7 @@ export interface MinimalAiVerification {
   reason: string;
   evidenceQuote: string;
   suggestion: string;
+  quoteVerified?: boolean;
 }
 
 export interface MinimalAiIssue {
@@ -169,6 +179,7 @@ export function evaluateClientAuditor(params: {
   questionableEncounterWarning?: boolean;
   aiResult?: MinimalAiAnalysis | null;
 }): ClientAuditorEvaluation {
+  const emptyEvidence: EvidenceSummary = { total: 0, verified: 0, partial: 0, missing: 0 };
   if (params.jurisdiction === 'IN') {
     return {
       status: 'india_isolation',
@@ -177,8 +188,16 @@ export function evaluateClientAuditor(params: {
       summary: 'India mode active — US ICD-10-CM codes are withheld.',
       reasons: ['US ICD-10-CM verification is isolated from India WHO ICD-11 workflows.'],
       coverage: null,
+      evidenceSummary: emptyEvidence,
     };
   }
+
+  const evidenceSummary: EvidenceSummary = {
+    total: params.codes.length,
+    verified: params.codes.filter((c) => !c.evidenceStatus || c.evidenceStatus === 'verified').length,
+    partial: params.codes.filter((c) => c.evidenceStatus === 'partial').length,
+    missing: params.codes.filter((c) => c.evidenceStatus === 'missing_evidence').length,
+  };
 
   const blockers: string[] = [];
   const warnings: string[] = [];
@@ -190,6 +209,15 @@ export function evaluateClientAuditor(params: {
   const nonBillable = params.codes.filter((c) => !c.billable).map((c) => c.code);
   if (nonBillable.length > 0) {
     blockers.push(`Non-billable code(s) present: ${nonBillable.join(', ')}.`);
+  }
+
+  const missingEvidenceCodes = params.codes.filter((c) => c.evidenceStatus === 'missing_evidence').map((c) => c.code);
+  if (missingEvidenceCodes.length > 0) {
+    warnings.push(`Missing traceable source evidence for ${missingEvidenceCodes.join(', ')} — human review required.`);
+  }
+  const partialEvidenceCodes = params.codes.filter((c) => c.evidenceStatus === 'partial').map((c) => c.code);
+  if (partialEvidenceCodes.length > 0) {
+    warnings.push(`Incomplete combination-rule evidence for ${partialEvidenceCodes.join(', ')} — verify all linked clauses.`);
   }
 
   const excludesErrors = params.tabularValidationIssues.filter((i) => i.severity === 'error');
@@ -222,6 +250,7 @@ export function evaluateClientAuditor(params: {
         summary: blockers[0],
         reasons: [...blockers, ...warnings],
         coverage: null,
+        evidenceSummary,
       };
     }
     return {
@@ -234,6 +263,7 @@ export function evaluateClientAuditor(params: {
           : `Deterministic FY2027 checks passed for ${params.codes.length} code${params.codes.length === 1 ? '' : 's'} — run AI Audit to verify each candidate before sign-off.`,
       reasons: [...warnings, 'Candidate-level AI verification has not been run yet.'],
       coverage: null,
+      evidenceSummary,
     };
   }
 
@@ -271,6 +301,12 @@ export function evaluateClientAuditor(params: {
         .map((v) => v.code);
       warnings.push(`AI flagged ${rev.join(', ')} for specificity or accuracy review.`);
     }
+    const unverifiedAiQuotes = reconciled.verifications
+      .filter((v) => v.verdict === 'supported' && v.quoteVerified === false)
+      .map((v) => v.code);
+    if (unverifiedAiQuotes.length > 0) {
+      warnings.push(`AI quote(s) not matched verbatim in note for ${unverifiedAiQuotes.join(', ')} — manual review required.`);
+    }
     const highIssues = (ai.issues ?? []).filter((i) => i.severity === 'high');
     if (highIssues.length > 0) {
       blockers.push(`${highIssues.length} high-severity AI audit issue(s) require resolution.`);
@@ -291,6 +327,7 @@ export function evaluateClientAuditor(params: {
       summary: blockers[0],
       reasons: [...blockers, ...warnings],
       coverage,
+      evidenceSummary,
     };
   }
 
@@ -302,6 +339,7 @@ export function evaluateClientAuditor(params: {
       summary: `${warnings.length} review item(s) remain before clean sign-off.`,
       reasons: warnings,
       coverage,
+      evidenceSummary,
     };
   }
 
@@ -309,9 +347,10 @@ export function evaluateClientAuditor(params: {
     status: 'ready',
     canSignOffCleanly: true,
     requiresOverride: false,
-    summary: `All ${params.codes.length} candidate FY2027 code${params.codes.length === 1 ? '' : 's'} passed deterministic rules and 1:1 AI verification.`,
+    summary: `All ${params.codes.length} candidate FY2027 code${params.codes.length === 1 ? '' : 's'} passed deterministic rules, evidence traceability, and 1:1 AI verification.`,
     reasons: [],
     coverage,
+    evidenceSummary,
   };
 }
 

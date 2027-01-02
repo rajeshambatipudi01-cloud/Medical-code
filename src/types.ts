@@ -88,6 +88,9 @@ export interface CodedDiagnosis {
   pdgmGroup: string;
   queryHint?: string;
   moreSpecificOptions?: Array<{ code: string; shortDesc: string }>;
+  evidenceStatus?: 'verified' | 'partial' | 'missing_evidence';
+  evidenceIssues?: string[];
+  evidenceSegments?: Array<{ text: string; lineNumber: number | null; verified: boolean }>;
 }
 
 export interface ExcludedFinding {
@@ -158,6 +161,7 @@ export interface AiCodeVerification {
   reason: string;
   evidenceQuote: string;
   suggestion: string;
+  quoteVerified?: boolean;
 }
 
 export interface AiCandidateCoverage {
@@ -242,6 +246,7 @@ export interface AiChatResponse {
 export interface BenchmarkCaseResult {
   id: string;
   title: string;
+  category: 'core_clinical' | 'combination_sequencing' | 'false_positive_regression';
   expectedCodes: string[];
   actualCodes: string[];
   truePositives: string[];
@@ -249,6 +254,8 @@ export interface BenchmarkCaseResult {
   falseNegatives: string[];
   safetyTrapsAvoided: string[];
   safetyTrapsHit: string[];
+  evidenceVerifiedCount: number;
+  evidenceTotalCount: number;
   precision: number;
   recall: number;
   f1: number;
@@ -264,6 +271,10 @@ export interface BenchmarkSummary {
   microF1: number;
   safetyPassed: number;
   safetyTotal: number;
+  evidenceVerified: number;
+  evidenceTotal: number;
+  evidenceTraceabilityRate: number;
+  scopeNotice: string;
   cases: BenchmarkCaseResult[];
 }
 
@@ -288,6 +299,13 @@ export interface ApprovalPolicyEvaluation {
   headline: string;
 }
 
+export interface EvidenceSummary {
+  total: number;
+  verified: number;
+  partial: number;
+  missing: number;
+}
+
 export interface ClientAuditorEvaluation {
   status: 'ready' | 'pending_ai_verification' | 'review_queries' | 'blocked' | 'india_isolation';
   canSignOffCleanly: boolean;
@@ -295,6 +313,7 @@ export interface ClientAuditorEvaluation {
   summary: string;
   reasons: string[];
   coverage: AiCandidateCoverage | null;
+  evidenceSummary: EvidenceSummary;
 }
 
 export interface WorkflowRunResponse {

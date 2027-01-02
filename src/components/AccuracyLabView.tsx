@@ -1,11 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 import type { AppMeta, BenchmarkSummary } from '../types.ts';
 import { authFetch } from '../lib/authFetch.ts';
 
 interface AccuracyLabViewProps {
   meta?: AppMeta | null;
 }
+
+const CATEGORY_LABELS: Record<BenchmarkSummary['cases'][number]['category'], string> = {
+  core_clinical: 'Core clinical',
+  combination_sequencing: 'Combo / sequencing',
+  false_positive_regression: 'False-positive guard',
+};
 
 export function AccuracyLabView({ meta }: AccuracyLabViewProps) {
   const [data, setData] = useState<BenchmarkSummary | null>(null);
@@ -36,7 +42,7 @@ export function AccuracyLabView({ meta }: AccuracyLabViewProps) {
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-ink">Accuracy Lab</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Live synthetic regression suite verifying combination rules, trailing negations, split-line CKD staging, and safety traps.
+            Deterministic FY2027 regression suite covering combination rules, evidence traceability, and false-positive diagnosis guards.
           </p>
         </div>
         <button
@@ -58,23 +64,39 @@ export function AccuracyLabView({ meta }: AccuracyLabViewProps) {
 
       {data && (
         <>
-          <div className="rounded-xl border border-line bg-surface grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-line">
+          <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/60 dark:bg-amber-950/25 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{data.scopeNotice}</span>
+          </div>
+
+          <div className="rounded-xl border border-line bg-surface grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-line">
+            <div className="p-4">
+              <p className="text-xs text-ink-muted">Cases Tested</p>
+              <p className="mt-1 font-mono text-2xl font-semibold text-ink tabular-nums">{data.caseCount}</p>
+            </div>
             <div className="p-4">
               <p className="text-xs text-ink-muted">Micro Precision</p>
               <p className="mt-1 font-mono text-2xl font-semibold text-ink tabular-nums">{data.microPrecision}%</p>
             </div>
             <div className="p-4">
-              <p className="text-xs text-ink-muted">Micro Recall</p>
-              <p className="mt-1 font-mono text-2xl font-semibold text-ink tabular-nums">{data.microRecall}%</p>
+              <p className="text-xs text-ink-muted">Micro Recall / F1</p>
+              <p className="mt-1 font-mono text-2xl font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                {data.microF1}%
+              </p>
             </div>
             <div className="p-4">
-              <p className="text-xs text-ink-muted">Micro F1 Score</p>
-              <p className="mt-1 font-mono text-2xl font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">{data.microF1}%</p>
-            </div>
-            <div className="p-4">
-              <p className="text-xs text-ink-muted">Safety Traps Avoided</p>
+              <p className="text-xs text-ink-muted">False-Positive Traps Avoided</p>
               <p className="mt-1 font-mono text-2xl font-semibold text-ink tabular-nums">
                 {data.safetyPassed} / {data.safetyTotal}
+              </p>
+            </div>
+            <div className="p-4">
+              <p className="text-xs text-ink-muted">Evidence Traceability</p>
+              <p className="mt-1 font-mono text-2xl font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                {data.evidenceTraceabilityRate}%
+                <span className="ml-1.5 text-xs font-sans font-normal text-ink-muted">
+                  ({data.evidenceVerified}/{data.evidenceTotal})
+                </span>
               </p>
             </div>
           </div>
@@ -85,8 +107,9 @@ export function AccuracyLabView({ meta }: AccuracyLabViewProps) {
                 <thead className="border-b border-line bg-surface-muted/60 text-xs font-medium text-ink-muted">
                   <tr>
                     <th className="px-4 py-2.5">Case</th>
-                    <th className="px-4 py-2.5">Expected vs Actual Codes</th>
-                    <th className="px-4 py-2.5">Safety Traps Avoided</th>
+                    <th className="px-4 py-2.5">Expected vs Actual</th>
+                    <th className="px-4 py-2.5">Traps Avoided</th>
+                    <th className="px-4 py-2.5">Evidence</th>
                     <th className="px-4 py-2.5 text-right">P / R / F1</th>
                   </tr>
                 </thead>
@@ -95,12 +118,16 @@ export function AccuracyLabView({ meta }: AccuracyLabViewProps) {
                     <tr key={c.id} className="align-top hover:bg-surface-muted/40">
                       <td className="px-4 py-3">
                         <p className="font-medium text-ink">{c.title}</p>
-                        <p className="font-mono text-xs text-ink-muted">{c.id}</p>
+                        <p className="mt-0.5 text-xs text-ink-muted">
+                          <span className="font-mono">{c.id}</span>
+                          <span className="mx-1.5 text-line-strong" aria-hidden="true">·</span>
+                          <span>{CATEGORY_LABELS[c.category]}</span>
+                        </p>
                       </td>
                       <td className="px-4 py-3 font-mono text-xs space-y-1">
                         <p className="text-ink-secondary">
                           <span className="font-sans text-ink-muted mr-1.5">Matched:</span>
-                          {c.truePositives.join(', ') || '—'}
+                          {c.truePositives.join(', ') || (c.expectedCodes.length === 0 && c.falsePositives.length === 0 ? 'None expected (0 emitted)' : '—')}
                         </p>
                         {c.falsePositives.length > 0 && (
                           <p className="text-red-700 dark:text-red-400">
@@ -116,7 +143,17 @@ export function AccuracyLabView({ meta }: AccuracyLabViewProps) {
                         )}
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-ink-muted">
-                        {c.safetyTrapsAvoided.join(', ')}
+                        {c.safetyTrapsAvoided.length > 0 ? c.safetyTrapsAvoided.join(', ') : '—'}
+                        {c.safetyTrapsHit.length > 0 && (
+                          <p className="mt-1 font-semibold text-red-700 dark:text-red-400">
+                            Hit: {c.safetyTrapsHit.join(', ')}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs tabular-nums text-ink-secondary whitespace-nowrap">
+                        {c.evidenceTotalCount === 0
+                          ? '—'
+                          : `${c.evidenceVerifiedCount}/${c.evidenceTotalCount}`}
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-xs text-ink whitespace-nowrap tabular-nums">
                         {c.precision}% / {c.recall}% / <span className="font-semibold text-emerald-700 dark:text-emerald-400">{c.f1}%</span>

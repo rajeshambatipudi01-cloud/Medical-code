@@ -325,6 +325,17 @@ export function AiReviewPanel({
                                 {v.code}
                               </button>
                               <span className={`text-xs font-semibold ${meta.className}`}>{meta.label}</span>
+                              {typeof v.quoteVerified === 'boolean' && (
+                                <span
+                                  className={`text-[11px] font-medium ${
+                                    v.quoteVerified
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : 'text-red-700 dark:text-red-400'
+                                  }`}
+                                >
+                                  {v.quoteVerified ? '· Quote matched' : '· Quote not found in note'}
+                                </span>
+                              )}
                             </div>
                             <button
                               type="button"

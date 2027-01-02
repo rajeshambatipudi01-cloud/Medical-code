@@ -1315,6 +1315,26 @@ export function AutoCoderView({
                                   <span className="font-mono tabular-nums">{c.confidence}% confidence</span>
                                   <span aria-hidden="true">·</span>
                                   <span>{c.sourceLocation}</span>
+                                  {c.evidenceStatus && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span
+                                        className={
+                                          c.evidenceStatus === 'verified'
+                                            ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                                            : c.evidenceStatus === 'partial'
+                                              ? 'text-amber-700 dark:text-amber-400 font-medium'
+                                              : 'text-red-700 dark:text-red-400 font-medium'
+                                        }
+                                      >
+                                        {c.evidenceStatus === 'verified'
+                                          ? 'Evidence verified'
+                                          : c.evidenceStatus === 'partial'
+                                            ? 'Partial evidence'
+                                            : 'Missing evidence'}
+                                      </span>
+                                    </>
+                                  )}
                                 </div>
                               </div>
 
@@ -1352,6 +1372,12 @@ export function AutoCoderView({
                                   <span className="font-medium text-ink">Evidence quote: </span>
                                   <span className="font-mono text-ink-secondary">“{c.verbatimQuote}”</span>
                                 </div>
+                                {c.evidenceIssues && c.evidenceIssues.length > 0 && (
+                                  <div className="text-red-700 dark:text-red-300">
+                                    <span className="font-semibold">Traceability warning: </span>
+                                    {c.evidenceIssues.join(' ')}
+                                  </div>
+                                )}
                                 <div>
                                   <span className="font-medium text-ink">Coding rationale: </span>
                                   <span className="text-ink-secondary">{c.rationale}</span>

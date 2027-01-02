@@ -1,4 +1,5 @@
 import {
+  buildNonActiveSectionMap,
   isPrecededByStatus,
   parseDocumentLines,
   detectLaterality,
@@ -36,6 +37,8 @@ interface PatternRule {
   rationale: string | ((code: string) => string);
   suppresses?: string[];
   queryHint?: string;
+  /** Permit historical wording (e.g., "s/p", "history of") for permanent status codes such as Z96.6x implants. Negated/family/uncertain/allergy guards remain strictly enforced. */
+  allowHistorical?: boolean;
 }
 
 interface DocumentFlags {
@@ -86,10 +89,16 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   {
     id: 't2dm-hyperglycemia',
     pattern: /\b(?:type\s*2|t2dm|type\s*ii|dm2)\s*(?:diabetes(?:\s+mellitus)?)?\s+with\s+hyperglycemia\b|\bdiabetic\s+hyperglycemia\b/gi,
-    code: 'E11.65',
-    concept: 'Type 2 diabetes mellitus with hyperglycemia',
+    code: (_m, _full, ctx) => (ctx.hasT1dm && !ctx.hasT2dm ? 'E10.65' : 'E11.65'),
+    concept: (_m, code) =>
+      code === 'E10.65'
+        ? 'Type 1 diabetes mellitus with hyperglycemia'
+        : 'Type 2 diabetes mellitus with hyperglycemia',
     confidence: 97,
-    rationale: 'Explicitly documented Type 2 diabetes with hyperglycemia.',
+    rationale: (code) =>
+      code === 'E10.65'
+        ? 'Linked to active Type 1 diabetes with hyperglycemia.'
+        : 'Explicitly documented Type 2 diabetes with hyperglycemia.',
   },
   {
     id: 't2dm-hypoglycemia',
@@ -296,8 +305,8 @@ const SINGLE_LINE_RULES: PatternRule[] = [
     pattern: /\b(?:essential\s+(?:primary\s+)?hypertension|primary\s+hypertension|hypertension|htn|high\s+blood\s+pressure)\b/gi,
     code: (m) => {
       const input = m.input ?? '';
-      const before = input.slice(Math.max(0, m.index - 28), m.index).toLowerCase();
-      if (/\b(?:pulmonary|portal|ocular|intracranial|idiopathic\s+intracranial|gestational|pregnancy[- ]induced|maternal|renovascular|secondary|white\s+coat|orthostatic|pulm)\s+$/.test(before)) {
+      const before = input.slice(Math.max(0, m.index - 32), m.index).toLowerCase();
+      if (/\b(?:pulmonary|portal|ocular|intracranial|idiopathic\s+intracranial|gestational|pregnancy[- ]induced|maternal|renovascular|secondary|white\s+coat|orthostatic|pulm|borderline|transient|labile|situational|elevated|risk\s+of|screen(?:ing)?\s+for)\s+$/.test(before)) {
         return null;
       }
       return 'I10';
@@ -485,7 +494,19 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   {
     id: 'sepsis',
     pattern: /\bsepsis\b/gi,
-    code: 'A41.9',
+    code: (m) => {
+      const input = m.input ?? '';
+      const before = input.slice(Math.max(0, m.index - 24), m.index).toLowerCase();
+      const after = input.slice(m.index + m[0].length, Math.min(input.length, m.index + m[0].length + 24)).toLowerCase();
+      // Reject non-diagnostic sepsis workflows, severe sepsis (requires R65.2x pairing), and ambiguous urosepsis
+      if (/\b(?:severe|uro|post[- ]?procedural|neonatal|puerperal|screen(?:ing)?|eval(?:uation)?|risk\s+of)\s*$/i.test(before)) {
+        return null;
+      }
+      if (/^\s*(?:protocol|bundle|screen(?:ing)?|workup|alert|order\s*set|criteria|checklist)\b/i.test(after)) {
+        return null;
+      }
+      return 'A41.9';
+    },
     concept: 'Sepsis, unspecified organism',
     confidence: 90,
     rationale: 'Documented sepsis; query for organism and associated acute organ dysfunction.',
@@ -496,8 +517,8 @@ const SINGLE_LINE_RULES: PatternRule[] = [
     pattern: /\b(?:major\s+depressive\s+disorder|depression)\b/gi,
     code: (m) => {
       const input = m.input ?? '';
-      const before = input.slice(Math.max(0, m.index - 24), m.index).toLowerCase();
-      if (/\b(?:respiratory|st[- ]?segment|st|cns|central\s+nervous\s+system|cardiac|myocardial|bone\s+marrow|mood\s+free\s+of|skin|skull)\s+$/.test(before)) {
+      const before = input.slice(Math.max(0, m.index - 28), m.index).toLowerCase();
+      if (/\b(?:respiratory|st[- ]?segment|st|cns|central\s+nervous\s+system|cardiac|myocardial|bone\s+marrow|mood\s+free\s+of|skin|skull|postpartum|seasonal|bipolar|situational)\s+$/.test(before)) {
         return null;
       }
       return 'F32.A';
@@ -546,7 +567,17 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   {
     id: 'knee-aftercare',
     pattern: /\baftercare\s+(?:following|for)\s+(?:the\s+)?(?:right|left)?\s*knee\s+(?:replacement|arthroplasty)\b|\bs\/p\s+(?:right|left)\s+tka\b/gi,
-    code: 'Z47.1',
+    code: (m) => {
+      if (/^s\/p/i.test(m[0])) {
+        const input = m.input ?? '';
+        const before = input.slice(Math.max(0, m.index - 32), m.index).toLowerCase();
+        const after = input.slice(m.index + m[0].length, Math.min(input.length, m.index + m[0].length + 28)).toLowerCase();
+        if (/\b(?:remote|prior|previous|years?\s+ago|old|20(?:0\d|1\d|2[0-4]))\b/.test(`${before} ${after}`)) {
+          return null;
+        }
+      }
+      return 'Z47.1';
+    },
     concept: 'Aftercare following joint replacement surgery',
     confidence: 95,
     rationale: 'Official home-health aftercare code following joint replacement (pair with Z96.65x).',
@@ -554,18 +585,33 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   {
     id: 'hip-aftercare',
     pattern: /\baftercare\s+(?:following|for)\s+(?:the\s+)?(?:right|left)?\s*hip\s+(?:replacement|arthroplasty)\b|\bs\/p\s+(?:right|left)\s+tha\b/gi,
-    code: 'Z47.1',
+    code: (m) => {
+      if (/^s\/p/i.test(m[0])) {
+        const input = m.input ?? '';
+        const before = input.slice(Math.max(0, m.index - 32), m.index).toLowerCase();
+        const after = input.slice(m.index + m[0].length, Math.min(input.length, m.index + m[0].length + 28)).toLowerCase();
+        if (/\b(?:remote|prior|previous|years?\s+ago|old|20(?:0\d|1\d|2[0-4]))\b/.test(`${before} ${after}`)) {
+          return null;
+        }
+      }
+      return 'Z47.1';
+    },
     concept: 'Aftercare following joint replacement surgery',
     confidence: 95,
     rationale: 'Official home-health aftercare code following joint replacement (pair with Z96.64x).',
   },
   {
     id: 'joint-presence-knee',
-    pattern: /\b(right|left)\s+(?:total\s+)?knee\s+(?:replacement|arthroplasty|tka)\b/gi,
+    pattern: /\b(right|left)\s+(?:(?:total\s+)?knee\s+(?:replacement|arthroplasty)|(?:total\s+)?tka)\b/gi,
+    allowHistorical: true,
     code: (m) => {
       const input = m.input ?? '';
       const before = input.slice(Math.max(0, m.index - 36), m.index).toLowerCase();
+      const after = input.slice(m.index + m[0].length, Math.min(input.length, m.index + m[0].length + 28)).toLowerCase();
       if (/\b(?:scheduled\s+for|pending|planned|upcoming|considering|candidate\s+for|needs?|recommended|referred\s+for|deferred|cancelled)\s+(?:a\s+|an\s+|the\s+)?$/.test(before)) {
+        return null;
+      }
+      if (/\b(?:removed|explanted|removal|explantation)\b/.test(after)) {
         return null;
       }
       return m[1].toLowerCase() === 'right' ? 'Z96.651' : 'Z96.652';
@@ -577,11 +623,16 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   },
   {
     id: 'joint-presence-hip',
-    pattern: /\b(right|left)\s+(?:total\s+)?hip\s+(?:replacement|arthroplasty|tha)\b/gi,
+    pattern: /\b(right|left)\s+(?:(?:total\s+)?hip\s+(?:replacement|arthroplasty)|(?:total\s+)?tha)\b/gi,
+    allowHistorical: true,
     code: (m) => {
       const input = m.input ?? '';
       const before = input.slice(Math.max(0, m.index - 36), m.index).toLowerCase();
+      const after = input.slice(m.index + m[0].length, Math.min(input.length, m.index + m[0].length + 28)).toLowerCase();
       if (/\b(?:scheduled\s+for|pending|planned|upcoming|considering|candidate\s+for|needs?|recommended|referred\s+for|deferred|cancelled)\s+(?:a\s+|an\s+|the\s+)?$/.test(before)) {
+        return null;
+      }
+      if (/\b(?:removed|explanted|removal|explantation)\b/.test(after)) {
         return null;
       }
       return m[1].toLowerCase() === 'right' ? 'Z96.641' : 'Z96.642';
@@ -622,10 +673,18 @@ const SINGLE_LINE_RULES: PatternRule[] = [
   {
     id: 'lymphedema',
     pattern: /\blymphedema\b/gi,
-    code: 'I89.0',
+    code: (m) => {
+      const input = m.input ?? '';
+      const before = input.slice(Math.max(0, m.index - 28), m.index).toLowerCase();
+      // Postmastectomy lymphedema belongs to I97.2, NOT I89.0
+      if (/\b(?:post[- ]?mastectomy|hereditary|congenital)\s+$/.test(before)) {
+        return null;
+      }
+      return 'I89.0';
+    },
     concept: 'Lymphedema, not elsewhere classified',
     confidence: 93,
-    rationale: 'Documented lymphedema (verify if postmastectomy I97.2 applies before final submission).',
+    rationale: 'Documented lymphedema (postmastectomy I97.2 and hereditary forms excluded from I89.0).',
   },
   {
     id: 'hemiplegia-post-stroke-a',
@@ -739,36 +798,29 @@ export function runClinicalRules(noteText: string): {
     findings.push(f);
   };
 
-  // Pre-scan flags for combination logic
-  const hasT2dm = /\b(?:type\s*2\s+diabetes|type\s*ii\s+diabetes|t2dm|dm2)\b/i.test(noteText);
-  const hasT1dm = /\b(?:type\s*1\s+diabetes|type\s*i\s+diabetes|t1dm|dm1)\b/i.test(noteText);
+  // 0) Build non-codable section map once using shared extractor logic
+  const nonActiveSectionByLine = buildNonActiveSectionMap(lines);
 
-  // 0) Build non-codable section map once so Family History, Differential, and Allergies never emit active diagnoses
-  const nonActiveSectionByLine = new Map<number, { status: AssertionStatus; reason: string }>();
-  let activeSection: { status: AssertionStatus; reason: string } | null = null;
+  // Pre-scan diabetes flags STRICTLY from active, non-negated, non-family, non-differential lines
+  // so "No history of Type 2 diabetes" never misroutes an active Type 1 diabetic to E11.x.
+  const t2Re = /\b(?:type\s*2\s+diabetes|type\s*ii\s+diabetes|t2dm|dm2|non[- ]insulin[- ]dependent\s+diabetes)\b/gi;
+  const t1Re = /\b(?:type\s*1\s+diabetes|type\s*i\s+diabetes|t1dm|dm1)\b/gi;
+  let hasT2dm = false;
+  let hasT1dm = false;
   for (const line of lines) {
-    const t = line.clean.trim();
-    if (/^(?:family\s+(?:medical\s+)?history|fhx)\s*:?\s*$/i.test(t)) {
-      activeSection = { status: 'family_history', reason: 'Inside Family History section' };
-      nonActiveSectionByLine.set(line.index, activeSection);
-      continue;
+    if (nonActiveSectionByLine.has(line.index)) continue;
+    t2Re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = t2Re.exec(line.clean)) !== null) {
+      if (isPrecededByStatus(line.clean, m.index, m.index + m[0].length).status === 'active') {
+        hasT2dm = true;
+      }
     }
-    if (/^(?:differential(?:\s+diagnosis)?|rule\s*out(?:\s+diagnoses)?)\s*:?\s*$/i.test(t)) {
-      activeSection = { status: 'uncertain', reason: 'Inside Differential / Rule-Out section' };
-      nonActiveSectionByLine.set(line.index, activeSection);
-      continue;
-    }
-    if (/^(?:allergies|medication\s+allergies)\s*:?\s*$/i.test(t)) {
-      activeSection = { status: 'negated', reason: 'Inside Allergies section' };
-      nonActiveSectionByLine.set(line.index, activeSection);
-      continue;
-    }
-    if (/^(?:assessment|diagnoses|diagnosis|problem\s+list|active\s+problems|plan(?:\s+of\s+care)?|assessment\s*(?:and|&|\/)\s*plan|history\s+of\s+present\s+illness|hpi|medications?|current\s+medications?|physical\s+exam|review\s+of\s+systems|ros|wound\s+care|objective|subjective|vital\s+signs|vitals|labs?|start\s+of\s+care|skilled\s+nursing|pmh|past\s+medical\s+history)\s*:?\s*$/i.test(t)) {
-      activeSection = null;
-      continue;
-    }
-    if (activeSection) {
-      nonActiveSectionByLine.set(line.index, activeSection);
+    t1Re.lastIndex = 0;
+    while ((m = t1Re.exec(line.clean)) !== null) {
+      if (isPrecededByStatus(line.clean, m.index, m.index + m[0].length).status === 'active') {
+        hasT1dm = true;
+      }
     }
   }
 
@@ -909,7 +961,8 @@ export function runClinicalRules(noteText: string): {
           continue;
         }
         const { status, reason } = isPrecededByStatus(line.clean, m.index, m.index + m[0].length);
-        if (status !== 'active') {
+        const permitted = status === 'active' || (rule.allowHistorical === true && status === 'historical');
+        if (!permitted) {
           excluded.push({
             phrase: m[0],
             status,

@@ -5,6 +5,7 @@ import {
   type AiCandidateCoverage,
   type AiVerificationVerdict,
 } from './auditor.ts';
+import { verifyQuoteInNote } from './evidence.ts';
 
 export interface AiClinicalFinding {
   concept: string;
@@ -22,6 +23,7 @@ export interface AiCodeVerification {
   reason: string;
   evidenceQuote: string;
   suggestion: string;
+  quoteVerified?: boolean;
 }
 
 export interface AiAuditIssue {
@@ -438,13 +440,30 @@ export async function analyzeClinicalDocumentWithAi(
           .slice(0, 60)
           .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
           .filter((v) => typeof v.code === 'string' && ALLOWED_VERDICTS.has(String(v.verdict)) && typeof v.reason === 'string')
-          .map((v) => ({
-            code: String(v.code).trim().toUpperCase(),
-            verdict: String(v.verdict) as AiCodeVerification['verdict'],
-            reason: String(v.reason).trim(),
-            evidenceQuote: typeof v.evidence_quote === 'string' ? v.evidence_quote.trim() : '',
-            suggestion: typeof v.suggestion === 'string' ? v.suggestion.trim() : '',
-          }))
+          .map((v) => {
+            const rawVerdict = String(v.verdict) as AiCodeVerification['verdict'];
+            const evidenceQuote = typeof v.evidence_quote === 'string' ? v.evidence_quote.trim() : '';
+            const quoteVerified = evidenceQuote.length >= 3 ? verifyQuoteInNote(noteText, evidenceQuote) : false;
+            // AI suggests; deterministic rules validate: never trust 'supported' if quote isn't verbatim in the note
+            if (rawVerdict === 'supported' && !quoteVerified) {
+              return {
+                code: String(v.code).trim().toUpperCase(),
+                verdict: 'questionable' as const,
+                reason: `${String(v.reason).trim()} [Deterministic check: cited quote was not found verbatim in the note — human review required.]`,
+                evidenceQuote,
+                suggestion: typeof v.suggestion === 'string' && v.suggestion.trim() ? v.suggestion.trim() : 'Verify this code directly against the source clinical note before approval.',
+                quoteVerified: false,
+              };
+            }
+            return {
+              code: String(v.code).trim().toUpperCase(),
+              verdict: rawVerdict,
+              reason: String(v.reason).trim(),
+              evidenceQuote,
+              suggestion: typeof v.suggestion === 'string' ? v.suggestion.trim() : '',
+              quoteVerified,
+            };
+          })
       : [];
 
     const expectedCandidateCodes = localCodes.map((c) => c.code);

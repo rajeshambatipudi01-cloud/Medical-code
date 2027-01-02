@@ -773,3 +773,92 @@ test('connected 4-stage workflow enforces SHA-256 staleness checks, hard blocks,
   }
 });
 
+test('evidence traceability engine verifies verbatim quotes, rejects missing/fabricated quotes, and gates Client Auditor', async () => {
+  const { verifyDiagnosisEvidence, verifyQuoteInNote } = await import('./evidence.ts');
+  const { evaluateClientAuditor } = await import('./auditor.ts');
+
+  const note = [
+    'Assessment:',
+    'Essential hypertension.',
+    'Chronic systolic heart failure.',
+  ].join('\n');
+
+  const good = verifyDiagnosisEvidence(note, 'Essential hypertension. · Chronic systolic heart failure.');
+  assert.equal(good.status, 'verified');
+  assert.equal(good.verified, true);
+  assert.equal(good.segments.length, 2);
+
+  const partial = verifyDiagnosisEvidence(note, 'Essential hypertension. · Fabricated undocumented phrase.');
+  assert.equal(partial.status, 'partial');
+  assert.equal(partial.verified, false);
+  assert.ok(partial.issues.length >= 1);
+
+  const missing = verifyDiagnosisEvidence(note, '');
+  assert.equal(missing.status, 'missing_evidence');
+  assert.equal(missing.verified, false);
+
+  assert.equal(verifyQuoteInNote(note, 'Chronic systolic heart failure'), true);
+  assert.equal(verifyQuoteInNote(note, 'Acute renal failure stage 5'), false);
+
+  // Missing local evidence MUST force review_queries (never 'ready')
+  const missingEvAudit = evaluateClientAuditor({
+    jurisdiction: 'US',
+    codes: [{ code: 'I10', billable: true, evidenceStatus: 'missing_evidence' }],
+    tabularValidationIssues: [],
+    clinicianQueryCount: 0,
+    aiResult: {
+      status: 'completed',
+      codeVerifications: [
+        { code: 'I10', verdict: 'supported', reason: 'ok', evidenceQuote: 'Essential hypertension.', suggestion: '', quoteVerified: true },
+      ],
+      issues: [],
+    },
+  });
+  assert.equal(missingEvAudit.status, 'review_queries');
+  assert.equal(missingEvAudit.canSignOffCleanly, false);
+  assert.equal(missingEvAudit.evidenceSummary.missing, 1);
+
+  // Fabricated AI quote (quoteVerified: false) MUST force review_queries even if AI said 'supported'
+  const badAiQuoteAudit = evaluateClientAuditor({
+    jurisdiction: 'US',
+    codes: [{ code: 'I10', billable: true, evidenceStatus: 'verified' }],
+    tabularValidationIssues: [],
+    clinicianQueryCount: 0,
+    aiResult: {
+      status: 'completed',
+      codeVerifications: [
+        { code: 'I10', verdict: 'supported', reason: 'ok', evidenceQuote: 'Not in note', suggestion: '', quoteVerified: false },
+      ],
+      issues: [],
+    },
+  });
+  assert.equal(badAiQuoteAudit.status, 'review_queries');
+  assert.equal(badAiQuoteAudit.canSignOffCleanly, false);
+});
+
+test('expanded 16-case benchmark achieves 100% precision, recall, trap avoidance, evidence traceability, and secondary-only Z86/Z96 guard', async () => {
+  const { SYNTHETIC_BENCHMARK_CASES } = await import('./benchmark.ts');
+  const summary = runBenchmarkSuite(index);
+  assert.equal(summary.caseCount, 16);
+  assert.equal(summary.microPrecision, 100, JSON.stringify(summary.cases.filter((c) => c.falsePositives.length > 0), null, 2));
+  assert.equal(summary.microRecall, 100, JSON.stringify(summary.cases.filter((c) => c.falseNegatives.length > 0), null, 2));
+  assert.equal(summary.safetyPassed, summary.safetyTotal, JSON.stringify(summary.cases.filter((c) => c.safetyTrapsHit.length > 0), null, 2));
+  assert.equal(summary.evidenceTraceabilityRate, 100);
+  assert.ok(summary.scopeNotice.includes('NOT establish real-world clinical accuracy'));
+
+  for (const c of SYNTHETIC_BENCHMARK_CASES) {
+    const out = runFullCodingPipeline(index, {
+      noteText: c.noteText,
+      jurisdiction: 'US',
+      serviceDate: '2026-10-15',
+      patientRef: c.id.toUpperCase(),
+    });
+    if (c.requirePrimaryNull) {
+      assert.equal(out.pdgmAnalysis.primaryCode, null, `${c.id} must NOT assign a secondary-only Z-code as M1021 Primary`);
+    }
+    if (c.requireQuestionableWarning) {
+      assert.equal(out.pdgmAnalysis.questionableEncounterWarning, true, `${c.id} must flag questionableEncounterWarning`);
+    }
+  }
+});
+
