@@ -43,7 +43,7 @@ test('documented CKD stage 3 without a/b maps to N18.30', () => {
 });
 
 test('preserves CKD stage 3b when PDF extraction splits the substage across lines', () => {
-  const note = 'Assessment: chronic kidney disease stage 3\\nb.';
+  const note = 'Assessment: chronic kidney disease stage 3\nb.';
   const codes = resolveSupportedClinicalCodes(fakeIndex, note).map((item) => item.code);
   assert.deepEqual(codes, ['N18.32']);
 });
