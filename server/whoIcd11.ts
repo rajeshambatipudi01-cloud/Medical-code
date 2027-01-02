@@ -161,16 +161,18 @@ export async function getWhoIcd11AccessToken(): Promise<string> {
   const form = new URLSearchParams({
     grant_type: 'client_credentials',
     scope: 'icdapi_access',
-    client_id: clientId,
-    client_secret: clientSecret,
   });
+  const basicAuth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
     const res = await fetch(WHO_TOKEN_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Authorization: `Basic ${basicAuth}`,
+      },
       body: form.toString(),
       signal: controller.signal,
     });
@@ -448,7 +450,7 @@ export async function checkWhoIcd11Health(): Promise<WhoIcd11HealthResult> {
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
     if (!customBase) {
-      const token = await getAccessToken();
+      const token = await getWhoIcd11AccessToken();
       headers.Authorization = `Bearer ${token}`;
     }
     const url = new URL(`/icd/release/11/${status.releaseId}/mms`, baseOrigin);
