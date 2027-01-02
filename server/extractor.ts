@@ -54,6 +54,8 @@ const EXPANDED_CONDITION_TERMS = [
   'chronic obstructive pulmonary disease',
   'copd with acute exacerbation',
   'copd',
+  'chronic kidney disease stage 3a',
+  'chronic kidney disease stage 3b',
   'chronic kidney disease stage 3',
   'chronic kidney disease stage 4',
   'chronic kidney disease stage 5',
