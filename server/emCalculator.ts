@@ -1,124 +1,83 @@
-export type PatientStatus = 'new' | 'established';
-export type SelectionMethod = 'mdm' | 'time';
-export type MdmElement = 'minimal' | 'limited' | 'low' | 'moderate' | 'extensive' | 'high';
+export type MdmLevel = 'straightforward' | 'low' | 'moderate' | 'high';
 
 export interface EmInput {
-  patient_status: PatientStatus;
-  selection_method: SelectionMethod;
-  problems?: MdmElement;
-  data?: MdmElement;
-  risk?: MdmElement;
-  total_time_minutes?: number;
+  patientType: 'new' | 'established';
+  problems: MdmLevel;
+  data: MdmLevel;
+  risk: MdmLevel;
+  totalMinutes?: number;
 }
 
 export interface EmResult {
-  code: string;
-  family: string;
-  patient_status: PatientStatus;
-  selection_method: 'medical_decision_making' | 'total_time';
-  mdm_level: string | null;
-  total_time_minutes: number | null;
-  typical_time_range_minutes: string;
+  cptCode: string;
+  mdmLevel: MdmLevel;
+  chosenBy: 'mdm' | 'time';
+  timeLevel: MdmLevel | null;
   rationale: string;
-  disclaimer: string;
+  homeHealthNote: string;
 }
 
-const MDM_ORDER: Record<MdmElement, number> = {
-  minimal: 0,
-  limited: 1,
+const RANK: Record<MdmLevel, number> = {
+  straightforward: 0,
   low: 1,
   moderate: 2,
-  extensive: 3,
   high: 3,
 };
 
-const MDM_NAMES = ['straightforward', 'low', 'moderate', 'high'] as const;
+const LEVEL_BY_RANK: MdmLevel[] = ['straightforward', 'low', 'moderate', 'high'];
 
-const MDM_TABLE: Record<PatientStatus, Record<string, [string, string]>> = {
+const CPT_TABLE: Record<'new' | 'established', Record<MdmLevel, string>> = {
   new: {
-    straightforward: ['99202', '15–29'],
-    low: ['99203', '30–44'],
-    moderate: ['99204', '45–59'],
-    high: ['99205', '60–74'],
+    straightforward: '99202',
+    low: '99203',
+    moderate: '99204',
+    high: '99205',
   },
   established: {
-    straightforward: ['99212', '10–19'],
-    low: ['99213', '20–29'],
-    moderate: ['99214', '30–39'],
-    high: ['99215', '40–54'],
+    straightforward: '99212',
+    low: '99213',
+    moderate: '99214',
+    high: '99215',
   },
 };
 
-const TIME_RANGES: Record<PatientStatus, Array<[number, number, string]>> = {
-  new: [
-    [15, 29, '99202'],
-    [30, 44, '99203'],
-    [45, 59, '99204'],
-    [60, 74, '99205'],
-  ],
-  established: [
-    [10, 19, '99212'],
-    [20, 29, '99213'],
-    [30, 39, '99214'],
-    [40, 54, '99215'],
-  ],
-};
-
-export function calculateOfficeOutpatientEm(input: EmInput): EmResult {
-  if (input.selection_method === 'mdm') {
-    if (!input.problems || !input.data || !input.risk) {
-      throw new Error('MDM selection requires problems, data, and risk levels.');
-    }
-    const levels = [MDM_ORDER[input.problems], MDM_ORDER[input.data], MDM_ORDER[input.risk]].sort(
-      (a, b) => b - a,
-    );
-    const mdm = MDM_NAMES[levels[1]];
-    const [code, timeRange] = MDM_TABLE[input.patient_status][mdm];
-    return {
-      code,
-      family: 'Office / Outpatient E/M',
-      patient_status: input.patient_status,
-      selection_method: 'medical_decision_making',
-      mdm_level: mdm,
-      total_time_minutes: null,
-      typical_time_range_minutes: timeRange,
-      rationale: `2-of-3 MDM elements met at ${mdm} level (problems: ${input.problems}, data: ${input.data}, risk: ${input.risk}).`,
-      disclaimer:
-        'Decision-support estimator ported from backend/app/services/em_calculator.py. Excludes home/residence and inpatient E/M families.',
-    };
+function timeToLevel(patientType: 'new' | 'established', minutes: number): MdmLevel {
+  if (patientType === 'new') {
+    if (minutes >= 60) return 'high';
+    if (minutes >= 45) return 'moderate';
+    if (minutes >= 30) return 'low';
+    return 'straightforward';
   }
+  if (minutes >= 40) return 'high';
+  if (minutes >= 30) return 'moderate';
+  if (minutes >= 20) return 'low';
+  return 'straightforward';
+}
 
-  const minutes = Number(input.total_time_minutes);
-  if (!Number.isFinite(minutes) || minutes < 0 || minutes > 300) {
-    throw new Error('Total time must be between 0 and 300 minutes.');
-  }
+/**
+ * 2023+ AMA Office/Outpatient E/M estimator (2-of-3 MDM elements or total time).
+ * Strictly for reference on outpatient physician encounters — not for OASIS/PDGM home health claims.
+ */
+export function calculateEmEstimate(input: EmInput): EmResult {
+  const ranks = [RANK[input.problems], RANK[input.data], RANK[input.risk]].sort((a, b) => b - a);
+  // 2 of 3 elements determine overall MDM level (the middle element when sorted descending)
+  const mdmLevel = LEVEL_BY_RANK[ranks[1]];
 
-  const table = TIME_RANGES[input.patient_status];
-  const minThreshold = table[0][0];
-  if (minutes < minThreshold) {
-    throw new Error(
-      `${minutes} minutes is below the minimum threshold (${minThreshold} min) for ${input.patient_status} office/outpatient E/M codes.`,
-    );
-  }
+  const hasTime = typeof input.totalMinutes === 'number' && Number.isFinite(input.totalMinutes) && input.totalMinutes > 0;
+  const timeLevel = hasTime ? timeToLevel(input.patientType, Math.round(input.totalMinutes!)) : null;
 
-  let matched = table[table.length - 1];
-  for (const row of table) {
-    if (minutes >= row[0] && minutes <= row[1]) {
-      matched = row;
-      break;
-    }
-  }
-  const extra = minutes > matched[1] ? ' (Consider prolonged service rules if applicable.)' : '';
+  const chosenBy = timeLevel && RANK[timeLevel] > RANK[mdmLevel] ? 'time' : 'mdm';
+  const finalLevel = chosenBy === 'time' && timeLevel ? timeLevel : mdmLevel;
+
   return {
-    code: matched[2],
-    family: 'Office / Outpatient E/M',
-    patient_status: input.patient_status,
-    selection_method: 'total_time',
-    mdm_level: null,
-    total_time_minutes: minutes,
-    typical_time_range_minutes: `${matched[0]}–${matched[1]}`,
-    rationale: `${minutes} total minutes on date of service maps to ${matched[2]} (${matched[0]}–${matched[1]} min range).${extra}`,
-    disclaimer:
-      'Decision-support estimator ported from backend/app/services/em_calculator.py. Excludes home/residence and inpatient E/M families.',
+    cptCode: CPT_TABLE[input.patientType][finalLevel],
+    mdmLevel,
+    chosenBy,
+    timeLevel,
+    rationale:
+      chosenBy === 'time'
+        ? `Total time (${Math.round(input.totalMinutes!)} min) supports ${finalLevel} (${CPT_TABLE[input.patientType][finalLevel]}), exceeding MDM (${mdmLevel}).`
+        : `Two of three MDM elements (Problems: ${input.problems}, Data: ${input.data}, Risk: ${input.risk}) support ${mdmLevel} (${CPT_TABLE[input.patientType][mdmLevel]}).`,
+    homeHealthNote: 'Office/outpatient E/M reference only. Home health agency episodes use OASIS/PDGM, not 99202–99215.',
   };
 }

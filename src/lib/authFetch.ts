@@ -1,47 +1,28 @@
-// Holds the Bearer session token strictly in JavaScript memory (never localStorage or sessionStorage).
-let memoryToken: string | null = null;
-let onUnauthorizedHandler: (() => void) | null = null;
+type UnauthorizedHandler = () => void;
 
-export function setAuthToken(token: string | null): void {
-  memoryToken = token;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
+  unauthorizedHandler = handler;
 }
 
-export function getAuthToken(): string | null {
-  return memoryToken;
-}
-
-export function setOnUnauthorized(handler: (() => void) | null): void {
-  onUnauthorizedHandler = handler;
-}
-
-const IS_STATIC_MODE = import.meta.env.VITE_STATIC_MODE === 'true';
-
+/**
+ * Authenticated fetch wrapper that includes session cookies and the
+ * CSRF custom header expected by cookie-authenticated API mutations.
+ */
 export async function authFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
-  if (IS_STATIC_MODE) {
-    const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    if (urlStr.startsWith('/api/') || urlStr.includes('/api/')) {
-      const { handleStaticApi } = await import('./staticApi');
-      return handleStaticApi(input, init);
-    }
-  }
   const headers = new Headers(init.headers);
   if (!headers.has('X-Requested-With')) {
-    headers.set('X-Requested-With', 'fetch');
+    headers.set('X-Requested-With', 'HomecareWorkbench');
   }
-  if (memoryToken && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${memoryToken}`);
-  }
-  const res = await fetch(input, {
+  const resp = await fetch(input, {
     ...init,
-    credentials: init.credentials ?? 'same-origin',
+    credentials: 'include',
     headers,
   });
-  if (res.status === 401 && onUnauthorizedHandler) {
-    const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    if (!urlStr.includes('/api/auth/')) {
-      memoryToken = null;
-      onUnauthorizedHandler();
-    }
+
+  if (resp.status === 401 && unauthorizedHandler) {
+    unauthorizedHandler();
   }
-  return res;
+  return resp;
 }

@@ -1,0 +1,149 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { Icd10CmIndex } from './icdIndex.ts';
+import { runFullCodingPipeline } from './pipeline.ts';
+import { runBenchmarkSuite } from './benchmark.ts';
+import { analyzeClinicalDocumentWithAi } from './clinicalAi.ts';
+
+const index = new Icd10CmIndex(path.join(process.cwd(), 'data'));
+
+test('loads official 98,403 FY2027 ICD-10-CM records with 74,879 billable codes', () => {
+  assert.equal(index.totalRecords, 98403);
+  assert.equal(index.billableRecords, 74879);
+  assert.equal(index.headerRecords, 23524);
+});
+
+test('trailing negated qualifiers do not discard confirmed diagnoses', () => {
+  const res = runFullCodingPipeline(index, {
+    noteText: [
+      'Assessment:',
+      '1. Type 2 diabetes mellitus with hyperglycemia, no fever.',
+      '2. Chronic systolic heart failure, without edema.',
+      '3. Pressure ulcer of the sacral region, stage 2, without tunneling or signs of infection.',
+      '4. Chronic kidney disease stage 3b.',
+    ].join('\n'),
+    jurisdiction: 'US',
+    serviceDate: '2026-10-15',
+  });
+  const codes = new Set(res.codes.map((c) => c.code));
+  for (const expected of ['E11.65', 'E11.22', 'I50.22', 'L89.152', 'N18.32']) {
+    assert.ok(codes.has(expected), `Expected ${expected} in ${[...codes].join(', ')}`);
+  }
+});
+
+test('prose word "a" after CKD stage 3 stays N18.30', () => {
+  const res = runFullCodingPipeline(index, {
+    noteText: 'History: Chronic kidney disease stage 3 a week ago had routine labs.',
+    jurisdiction: 'US',
+    serviceDate: '2026-10-15',
+  });
+  const codes = res.codes.map((c) => c.code);
+  assert.ok(codes.includes('N18.30'));
+  assert.ok(!codes.includes('N18.31'));
+});
+
+test('PDF split-line CKD stage 3b resolves to N18.32', () => {
+  const res = runFullCodingPipeline(index, {
+    noteText: '[Page 1]\nType 2 diabetes mellitus with hyperglycemia.\nChronic kidney disease stage 3\nb\n',
+    jurisdiction: 'US',
+    serviceDate: '2026-10-15',
+    sourceType: 'pdf',
+  });
+  const codes = new Set(res.codes.map((c) => c.code));
+  assert.ok(codes.has('N18.32'));
+  assert.ok(codes.has('E11.65'));
+  assert.ok(codes.has('E11.22'));
+});
+
+test('T2DM + diabetic polyneuropathy + CKD 4 resolves to I12.9, E11.42, E11.22, N18.4 (no E10.42 or E11.65)', () => {
+  const res = runFullCodingPipeline(index, {
+    noteText: 'Assessment: Essential hypertension. Type 2 diabetes mellitus. Diabetic polyneuropathy. Chronic kidney disease stage 4.',
+    jurisdiction: 'US',
+    serviceDate: '2026-10-15',
+  });
+  const codes = new Set(res.codes.map((c) => c.code));
+  for (const expected of ['I12.9', 'E11.42', 'E11.22', 'N18.4']) {
+    assert.ok(codes.has(expected), `Expected ${expected} in ${[...codes].join(', ')}`);
+  }
+  assert.ok(!codes.has('E10.42'));
+  assert.ok(!codes.has('E11.65'));
+  assert.ok(!codes.has('I10'));
+  assert.ok(!codes.has('E11.9'));
+});
+
+test('India jurisdiction strictly isolates US ICD-10-CM codes', () => {
+  const res = runFullCodingPipeline(index, {
+    noteText: 'Essential hypertension. Type 2 diabetes mellitus with hyperglycemia.',
+    jurisdiction: 'IN',
+    serviceDate: '2026-10-15',
+  });
+  assert.equal(res.codes.length, 0);
+  assert.equal(res.auditorStatus, 'india_isolation');
+});
+
+test('benchmark suite achieves 100% micro precision, recall, F1, and safety avoidance', () => {
+  const bench = runBenchmarkSuite(index);
+  assert.equal(bench.microPrecision, 100, JSON.stringify(bench.cases, null, 2));
+  assert.equal(bench.microRecall, 100, JSON.stringify(bench.cases, null, 2));
+  assert.equal(bench.microF1, 100);
+  assert.equal(bench.safetyPassed, bench.safetyTotal);
+});
+
+test('cloud AI reports unconfigured gracefully when API key is missing', async () => {
+  const prev = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  try {
+    const out = await analyzeClinicalDocumentWithAi('Essential hypertension.');
+    assert.equal(out.status, 'unconfigured');
+    assert.equal(out.findings.length, 0);
+  } finally {
+    if (prev !== undefined) process.env.GEMINI_API_KEY = prev;
+  }
+});
+
+test('loads 10,100 official CDC Tabular XML rules and flags Excludes1 conflicts', () => {
+  assert.equal(index.rulesCount, 10100);
+  const rules = index.getEffectiveRules('E11.65');
+  assert.ok(rules.inheritedFrom.includes('E11'));
+  assert.ok(rules.excludes1.some((line) => line.includes('E10')));
+  const issues = index.validateCodeSet(['E10.65', 'E11.65']);
+  assert.ok(issues.some((i) => i.ruleType === 'Excludes1' && i.severity === 'error'));
+});
+
+test('E/M calculator applies 2-of-3 MDM and higher total time accurately', async () => {
+  const { calculateEmEstimate } = await import('./emCalculator.ts');
+  const byMdm = calculateEmEstimate({ patientType: 'established', problems: 'moderate', data: 'low', risk: 'moderate' });
+  assert.equal(byMdm.cptCode, '99214');
+  assert.equal(byMdm.chosenBy, 'mdm');
+
+  const byTime = calculateEmEstimate({ patientType: 'established', problems: 'low', data: 'low', risk: 'low', totalMinutes: 45 });
+  assert.equal(byTime.cptCode, '99215');
+  assert.equal(byTime.chosenBy, 'time');
+});
+
+test('AuthManager persists salted scrypt credentials and locks first-run setup once claimed', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const { AuthManager } = await import('./auth.ts');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hc-auth-test-'));
+  const prevEnv = process.env.ADMIN_PASSWORD;
+  delete process.env.ADMIN_PASSWORD;
+  try {
+    const mgr = new AuthManager(tmpDir);
+    assert.equal(mgr.isSetupRequired(), true);
+    await mgr.setupInitialAdmin('coderadmin', 'VeryStrongPass!2027');
+    assert.equal(mgr.isSetupRequired(), false);
+    assert.equal(await mgr.verifyCredentials('coderadmin', 'VeryStrongPass!2027'), 'coderadmin');
+    assert.equal(await mgr.verifyCredentials('coderadmin', 'WrongPass!2027'), null);
+    await assert.rejects(() => mgr.setupInitialAdmin('other', 'AnotherStrongPass!123'));
+
+    // Reloading from disk preserves claimed state
+    const mgrReloaded = new AuthManager(tmpDir);
+    assert.equal(mgrReloaded.isSetupRequired(), false);
+    assert.equal(await mgrReloaded.verifyCredentials('coderadmin', 'VeryStrongPass!2027'), 'coderadmin');
+  } finally {
+    if (prevEnv !== undefined) process.env.ADMIN_PASSWORD = prevEnv;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

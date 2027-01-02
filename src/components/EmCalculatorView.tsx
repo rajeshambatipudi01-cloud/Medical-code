@@ -1,224 +1,153 @@
-import { authFetch } from '../lib/authFetch';
-import { useState } from 'react';
-import type { FormEvent } from 'react';
+import React, { useState } from 'react';
+import { Calculator } from 'lucide-react';
+import type { EmResult, MdmLevel } from '../types.ts';
+import { authFetch } from '../lib/authFetch.ts';
 
-interface EmResult {
-  code: string;
-  family: string;
-  patient_status: 'new' | 'established';
-  selection_method: 'medical_decision_making' | 'total_time';
-  mdm_level: string | null;
-  total_time_minutes: number | null;
-  typical_time_range_minutes: string;
-  rationale: string;
-  disclaimer: string;
-}
+const LEVELS: Array<{ id: MdmLevel; label: string }> = [
+  { id: 'straightforward', label: 'Straightforward' },
+  { id: 'low', label: 'Low' },
+  { id: 'moderate', label: 'Moderate' },
+  { id: 'high', label: 'High' },
+];
 
 export function EmCalculatorView() {
-  const [patientStatus, setPatientStatus] = useState<'new' | 'established'>('established');
-  const [method, setMethod] = useState<'mdm' | 'time'>('mdm');
-  const [problems, setProblems] = useState<'minimal' | 'low' | 'moderate' | 'high'>('moderate');
-  const [data, setData] = useState<'minimal' | 'limited' | 'moderate' | 'extensive'>('moderate');
-  const [risk, setRisk] = useState<'minimal' | 'low' | 'moderate' | 'high'>('moderate');
-  const [minutes, setMinutes] = useState('35');
+  const [patientType, setPatientType] = useState<'new' | 'established'>('established');
+  const [problems, setProblems] = useState<MdmLevel>('moderate');
+  const [data, setData] = useState<MdmLevel>('low');
+  const [risk, setRisk] = useState<MdmLevel>('moderate');
+  const [minutes, setMinutes] = useState('');
   const [result, setResult] = useState<EmResult | null>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
 
-  const handleCalculate = async (e: FormEvent) => {
+  const handleCalculate = async (e: React.FormEvent) => {
     e.preventDefault();
-    setBusy(true);
-    setError('');
+    setLoading(true);
     try {
-      const payload =
-        method === 'mdm'
-          ? { patient_status: patientStatus, selection_method: 'mdm', problems, data, risk }
-          : {
-              patient_status: patientStatus,
-              selection_method: 'time',
-              total_time_minutes: Number(minutes),
-            };
-      const res = await authFetch('/api/em/calculate', {
+      const parsedMin = minutes.trim() ? Number(minutes) : undefined;
+      const resp = await authFetch('/api/em', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          patientType,
+          problems,
+          data,
+          risk,
+          totalMinutes: parsedMin && Number.isFinite(parsedMin) ? parsedMin : undefined,
+        }),
       });
-      const json = (await res.json()) as EmResult & { error?: string };
-      if (!res.ok) throw new Error(json.error ?? 'Could not calculate E/M code.');
-      setResult(json);
-    } catch (err) {
-      setResult(null);
-      setError(err instanceof Error ? err.message : 'Calculation failed.');
+      if (resp.ok) {
+        setResult((await resp.json()) as EmResult);
+      }
     } finally {
-      setBusy(false);
+      setLoading(false);
     }
   };
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-          US Office / Outpatient E/M Calculator
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          2-of-3 Medical Decision Making or total time estimator for CPT 99202–99205 and 99212–99215, ported from{' '}
-          <span className="font-mono text-xs text-slate-800">backend/app/services/em_calculator.py</span>.
+    <div className="space-y-5">
+      <div className="border-b border-line pb-4">
+        <h1 className="text-xl font-semibold tracking-tight text-ink">Outpatient E/M Reference</h1>
+        <p className="mt-1 text-sm text-ink-muted">
+          2023+ AMA office/outpatient calculator (2-of-3 MDM elements or total time). Home health episodes use OASIS/PDGM rather than 99202–99215.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
-        <form
-          onSubmit={handleCalculate}
-          className="lg:col-span-6 space-y-5 rounded-xl border border-slate-200 bg-white p-6"
-        >
-          <div className="space-y-2">
-            <label className="block text-xs font-medium text-slate-600">Patient status</label>
-            <div className="inline-flex w-full rounded-lg bg-slate-100 p-1">
-              {(['established', 'new'] as const).map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  onClick={() => setPatientStatus(status)}
-                  className={`flex-1 rounded-md py-2 text-xs font-medium cursor-pointer transition-colors ${
-                    patientStatus === status
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {status === 'established' ? 'Established Patient' : 'New Patient'}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <label className="block text-xs font-medium text-slate-600">Selection method</label>
-            <div className="inline-flex w-full rounded-lg bg-slate-100 p-1">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <form onSubmit={handleCalculate} className="lg:col-span-7 rounded-xl border border-line bg-surface p-5 space-y-4">
+          <div className="flex items-center gap-1 rounded-lg bg-surface-muted p-1 border border-line w-fit">
+            {(['established', 'new'] as const).map((t) => (
               <button
+                key={t}
                 type="button"
-                onClick={() => setMethod('mdm')}
-                className={`flex-1 rounded-md py-2 text-xs font-medium cursor-pointer transition-colors ${
-                  method === 'mdm'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                onClick={() => setPatientType(t)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
+                  patientType === t ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
                 }`}
               >
-                Medical Decision Making (2 of 3)
+                {t === 'established' ? 'Established Patient' : 'New Patient'}
               </button>
-              <button
-                type="button"
-                onClick={() => setMethod('time')}
-                className={`flex-1 rounded-md py-2 text-xs font-medium cursor-pointer transition-colors ${
-                  method === 'time'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Total Time on Date of Service
-              </button>
-            </div>
+            ))}
           </div>
 
-          {method === 'mdm' ? (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1.5">Problems</label>
-                <select
-                  value={problems}
-                  onChange={(e) => setProblems(e.target.value as typeof problems)}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
-                >
-                  <option value="minimal">Minimal</option>
-                  <option value="low">Low</option>
-                  <option value="moderate">Moderate</option>
-                  <option value="high">High</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1.5">Data</label>
-                <select
-                  value={data}
-                  onChange={(e) => setData(e.target.value as typeof data)}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
-                >
-                  <option value="minimal">Minimal</option>
-                  <option value="limited">Limited</option>
-                  <option value="moderate">Moderate</option>
-                  <option value="extensive">Extensive</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1.5">Risk</label>
-                <select
-                  value={risk}
-                  onChange={(e) => setRisk(e.target.value as typeof risk)}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-teal-700 focus:outline-none"
-                >
-                  <option value="minimal">Minimal</option>
-                  <option value="low">Low</option>
-                  <option value="moderate">Moderate</option>
-                  <option value="high">High</option>
-                </select>
-              </div>
-            </div>
-          ) : (
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                Total minutes on date of service
-              </label>
-              <input
-                type="number"
-                min={0}
-                max={300}
-                value={minutes}
-                onChange={(e) => setMinutes(e.target.value)}
-                className="w-full max-w-xs rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-teal-700 focus:outline-none"
-              />
-            </div>
-          )}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="block">
+              <span className="text-xs font-medium text-ink-muted">Problems Addressed</span>
+              <select
+                value={problems}
+                onChange={(e) => setProblems(e.target.value as MdmLevel)}
+                className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink focus:border-accent"
+              >
+                {LEVELS.map((l) => (
+                  <option key={l.id} value={l.id}>{l.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-ink-muted">Data Reviewed</span>
+              <select
+                value={data}
+                onChange={(e) => setData(e.target.value as MdmLevel)}
+                className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink focus:border-accent"
+              >
+                {LEVELS.map((l) => (
+                  <option key={l.id} value={l.id}>{l.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-ink-muted">Risk of Complications</span>
+              <select
+                value={risk}
+                onChange={(e) => setRisk(e.target.value as MdmLevel)}
+                className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink focus:border-accent"
+              >
+                {LEVELS.map((l) => (
+                  <option key={l.id} value={l.id}>{l.label}</option>
+                ))}
+              </select>
+            </label>
+          </div>
 
-          {error && <p className="text-xs font-medium text-red-700">{error}</p>}
+          <label className="block max-w-xs">
+            <span className="text-xs font-medium text-ink-muted">Total Date-of-Service Minutes (optional)</span>
+            <input
+              type="number"
+              min={0}
+              max={300}
+              value={minutes}
+              onChange={(e) => setMinutes(e.target.value)}
+              placeholder="e.g. 32"
+              className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-sm text-ink tabular-nums focus:border-accent"
+            />
+          </label>
 
           <button
             type="submit"
-            disabled={busy}
-            className="hc-btn-primary rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50 cursor-pointer"
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
           >
-            {busy ? 'Calculating…' : 'Calculate E/M Code'}
+            <Calculator className="h-3.5 w-3.5" />
+            {loading ? 'Calculating...' : 'Estimate E/M Code'}
           </button>
         </form>
 
-        <div className="lg:col-span-6 rounded-xl border border-slate-200 bg-white p-6">
+        <aside className="lg:col-span-5 rounded-xl border border-line bg-surface p-5">
           {!result ? (
-            <div className="py-12 text-center">
-              <p className="text-sm font-medium text-slate-900">Ready to estimate E/M level</p>
-              <p className="mt-1 text-xs text-slate-500">
-                Choose patient status and either 2-of-3 MDM elements or total minutes to compute the suggested code and rationale.
-              </p>
+            <div className="py-10 text-center text-sm text-ink-muted">
+              Select MDM elements or enter total time, then click Estimate E/M Code.
             </div>
           ) : (
-            <div className="space-y-4">
-              <div className="flex items-baseline justify-between border-b border-slate-100 pb-4">
-                <div>
-                  <p className="text-xs text-slate-500">{result.family}</p>
-                  <p className="mt-1 font-mono text-4xl font-semibold tabular-nums text-slate-900">
-                    {result.code}
-                  </p>
-                </div>
-                <div className="text-right text-xs text-slate-600">
-                  <p className="capitalize font-medium text-slate-900">
-                    {result.patient_status} patient
-                  </p>
-                  <p className="font-mono tabular-nums mt-0.5">
-                    Typical time: {result.typical_time_range_minutes} min
-                  </p>
-                </div>
-              </div>
-              <p className="text-sm leading-relaxed text-slate-800">{result.rationale}</p>
-              <p className="text-xs leading-relaxed text-slate-500">{result.disclaimer}</p>
+            <div className="space-y-3">
+              <p className="text-xs text-ink-muted">Suggested CPT Reference</p>
+              <p className="font-mono text-3xl font-semibold text-ink tabular-nums">{result.cptCode}</p>
+              <p className="text-xs text-accent-ink font-medium">
+                Selected by {result.chosenBy === 'time' ? 'Total Time' : '2-of-3 MDM'} · MDM level: {result.mdmLevel}
+              </p>
+              <p className="text-sm text-ink-secondary leading-relaxed">{result.rationale}</p>
+              <p className="border-t border-line pt-3 text-xs text-ink-muted">{result.homeHealthNote}</p>
             </div>
           )}
-        </div>
+        </aside>
       </div>
     </div>
   );

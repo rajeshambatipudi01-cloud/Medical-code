@@ -1,392 +1,177 @@
-export type EvidenceCategory =
-  | 'condition_candidate'
-  | 'intervention_candidate'
-  | 'symptom_candidate'
-  | 'medication_candidate'
-  | 'vital_sign_candidate'
-  | 'date_candidate';
+export type AssertionStatus = 'active' | 'negated' | 'historical' | 'uncertain' | 'family_history';
 
 export interface ExtractedEvidence {
   id: string;
-  category: EvidenceCategory;
-  candidate_text: string;
-  source_location: string;
-  source_snippet: string;
-  review_status: 'needs_review';
-  context_flags: string[];
-  extractor: 'legacy_8_term' | 'expanded_homecare';
+  category: 'condition' | 'medication' | 'device' | 'symptom' | 'oasis_cue';
+  text: string;
+  normalized: string;
+  status: AssertionStatus;
+  laterality: 'left' | 'right' | 'bilateral' | null;
+  acuity: 'acute' | 'chronic' | 'acute_on_chronic' | null;
+  sourceLocation: string;
+  verbatimQuote: string;
+  lineIndex: number;
+  reason?: string;
 }
 
-const MAX_CANDIDATES = 200;
-const MAX_SNIPPET_CHARS = 320;
+const NEGATION_BEFORE_RE =
+  /(?:^|[\s;,(:])(?:no|denies|denied|negative for|without|free of|absent|resolved|rules out|no evidence of|no signs? of|no history of)\s+(?:any\s+|further\s+|active\s+|acute\s+|new\s+|significant\s+)?$/i;
 
-// Exact 8 terms from rajeshambatipudi01-cloud/homecare-coding-v2 clinical_evidence.py
-const LEGACY_CONDITION_TERMS = [
-  'diabetes',
-  'hypertension',
-  'heart failure',
-  'chronic obstructive pulmonary disease',
-  'copd',
-  'wound',
-  'fracture',
-  'stroke',
+const UNCERTAIN_BEFORE_RE =
+  /(?:^|[\s;,(:])(?:possible|probable|suspected|likely|questionable|rule\s*out|r\/o|evaluate\s+for|concerning\s+for|vs\.?|versus|may\s+represent)\s+(?:a\s+|an\s+|the\s+)?$/i;
+
+const HISTORICAL_BEFORE_RE =
+  /(?:^|[\s;,(:])(?:history\s+of|h\/o|hx\s+of|past\s+history\s+of|pmh\s+of|former|previous|prior|resolved|status\s+post|s\/p|healed)\s+(?:a\s+|an\s+|the\s+)?$/i;
+
+const FAMILY_BEFORE_RE =
+  /(?:^|[\s;,(:])(?:family\s+history\s+of|fhx?\s+of|mother\s+with|father\s+with|sister\s+with|brother\s+with)\s+/i;
+
+const MEDICATION_RULES: Array<{ pattern: RegExp; label: string; zCode: string }> = [
+  { pattern: /\b(?:insulin|lantus|humalog|novolog|glargine|lispro|aspart|basaglar|tresiba)\b/i, label: 'Long-term insulin therapy', zCode: 'Z79.4' },
+  { pattern: /\b(?:metformin|glipizide|glimepiride|glyburide|empagliflozin|jardiance|dapagliflozin|farxiga|sitagliptin|januvia|semaglutide|ozempic|liraglutide)\b/i, label: 'Long-term oral hypoglycemic / non-insulin antidiabetic', zCode: 'Z79.84' },
+  { pattern: /\b(?:warfarin|coumadin|apixaban|eliquis|rivaroxaban|xarelto|dabigatran|pradaxa|edoxaban|enoxaparin|lovenox)\b/i, label: 'Long-term anticoagulant therapy', zCode: 'Z79.01' },
+  { pattern: /\b(?:clopidogrel|plavix|ticagrelor|brilinta|prasugrel)\b/i, label: 'Long-term antiplatelet therapy', zCode: 'Z79.02' },
+  { pattern: /\b(?:aspirin\s+(?:81|daily|qd|low[- ]dose)|asa\s+81|daily\s+aspirin)\b/i, label: 'Long-term aspirin therapy', zCode: 'Z79.82' },
+  { pattern: /\b(?:morphine|oxycodone|hydromorphone|fentanyl|methadone|hydrocodone|tramadol|chronic\s+opioid)\b/i, label: 'Long-term opiate analgesic therapy', zCode: 'Z79.891' },
+  { pattern: /\b(?:home\s+oxygen|supplemental\s+oxygen|continuous\s+o2|on\s+\d+\s*l(?:\/min|\s*nc|\s*nasal\s*cannula))\b/i, label: 'Dependence on supplemental oxygen', zCode: 'Z99.81' },
 ];
 
-// Expanded homecare clinical lexicon (specific phrases ordered before generic)
-const EXPANDED_CONDITION_TERMS = [
-  'type 2 diabetes mellitus with hyperglycemia',
-  'type 2 diabetes mellitus with diabetic neuropathy',
-  'type 2 diabetes mellitus without complications',
-  'type 2 diabetes mellitus',
-  'type 1 diabetes mellitus',
-  'diabetes mellitus',
-  'diabetes',
-  'essential primary hypertension',
-  'essential hypertension',
-  'hypertensive heart disease',
-  'hypertension',
-  'acute on chronic systolic heart failure',
-  'chronic systolic heart failure',
-  'chronic diastolic heart failure',
-  'congestive heart failure',
-  'heart failure',
-  'chronic obstructive pulmonary disease with acute exacerbation',
-  'chronic obstructive pulmonary disease',
-  'copd with acute exacerbation',
-  'copd',
-  'chronic kidney disease stage 3a',
-  'chronic kidney disease stage 3b',
-  'chronic kidney disease stage 3',
-  'chronic kidney disease stage 4',
-  'chronic kidney disease stage 5',
-  'chronic kidney disease',
-  'pressure ulcer of sacral region',
-  'pressure ulcer of heel',
-  'pressure ulcer',
-  'diabetic foot ulcer',
-  'venous leg ulcer',
-  'surgical wound',
-  'wound',
-  'urinary tract infection',
-  'community acquired pneumonia',
-  'pneumonia',
-  'atrial fibrillation',
-  'deep vein thrombosis',
-  'cerebral infarction',
-  'stroke',
-  'parkinson disease',
-  'alzheimer disease',
-  'dementia',
-  'cellulitis',
-  'sepsis',
-  'anemia',
-  'hypothyroidism',
-  'osteoarthritis',
-  'osteomyelitis',
-  'asthma',
-  'fracture of neck of femur',
-  'hip fracture',
-  'fracture',
-  'peripheral vascular disease',
-  'coronary artery disease',
-  'gastroesophageal reflux',
-  'depression',
-  'anxiety disorder',
-  'dysphagia',
-  'malnutrition',
+const OASIS_CUES: Array<{ pattern: RegExp; label: string }> = [
+  { pattern: /\b(?:homebound|taxing\s+effort|leaving\s+home\s+requires|confined\s+to\s+home)\b/i, label: 'Homebound status documented' },
+  { pattern: /\b(?:skilled\s+nursing|wound\s+care|medication\s+teaching|disease\s+management|physical\s+therapy|occupational\s+therapy|speech\s+therapy)\b/i, label: 'Skilled service need documented' },
+  { pattern: /\b(?:plan\s+of\s+care|poc|goals?\s*:|frequency\s*:|start\s+of\s+care|soc)\b/i, label: 'Plan of care / episode framing present' },
+  { pattern: /\b(?:fall\s+risk|gait\s+instability|walker|cane|wheelchair|adl|bathing|dressing|transfer)\b/i, label: 'Functional / mobility evidence present' },
+  { pattern: /\b(?:face[- ]to[- ]face|f2f|physician\s+certified|primary\s+focus\s+of\s+care)\b/i, label: 'Certification / F2F indicator present' },
 ];
 
-const INTERVENTION_TERMS = [
-  'physical therapy',
-  'occupational therapy',
-  'speech therapy',
-  'wound care',
-  'dressing change',
-  'skilled nursing',
-  'medication management',
-  'infusion',
-  'catheter care',
-  'oxygen therapy',
-];
+/**
+ * Returns the clause immediately preceding `matchStart` on the same line,
+ * stopping at sentence boundaries and trailing negation clauses like
+ * ", without tunneling or signs of infection" so trailing negatives never
+ * wipe out an earlier confirmed diagnosis.
+ */
+export function isPrecededByStatus(
+  line: string,
+  matchStart: number,
+): { status: AssertionStatus; reason?: string } {
+  const before = line.slice(Math.max(0, matchStart - 75), matchStart);
+  // Cut at last period/semicolon/colon-break or trailing negation comma clause
+  const segments = before.split(/[.;!?]\s+|,\s*(?=(?:no|without|denies|negative\s+for|free\s+of)\b)/i);
+  const localBefore = segments[segments.length - 1] ?? '';
 
-const SYMPTOM_TERMS = [
-  'shortness of breath',
-  'dyspnea',
-  'cough',
-  'fatigue',
-  'fever',
-  'pain',
-  'weakness',
-  'dizziness',
-  'edema',
-  'confusion',
-  'nausea',
-];
-
-const NEGATION_CUES = [
-  /\bno\b/,
-  /\bdenies\b/,
-  /\bwithout\b/,
-  /\bnegative for\b/,
-  /\bruled out\b/,
-  /\bnot present\b/,
-];
-
-const HISTORICAL_CUES = [
-  /\bhistory of\b/,
-  /\bpast medical history\b/,
-  /\bpreviously\b/,
-  /\bprior\b/,
-  /\bresolved\b/,
-  /\bremote history\b/,
-];
-
-// ICD-10-CM Section IV.H (Outpatient / Home Health): never code probable, suspected,
-// questionable, rule-out, or uncertain diagnoses as confirmed conditions.
-const UNCERTAIN_CUES = [
-  /\bprobable\b/,
-  /\bsuspected\b/,
-  /\bsuspect\b/,
-  /\bquestionable\b/,
-  /\brule out\b/,
-  /\br\/o\b/,
-  /\bpossible\b/,
-  /\blikely\b/,
-  /\bconsistent with\b/,
-  /\bconcerning for\b/,
-  /\bdifferential\b/,
-];
-
-const VITAL_PATTERN =
-  /\b(?:blood pressure|bp|heart rate|hr|pulse|respiratory rate|rr|temperature|temp|oxygen saturation|spo2|o2 sat|weight)\s*[:=]?\s*\d{1,3}(?:\.\d+)?(?:\s*\/\s*\d{1,3}(?:\.\d+)?)?\s*(?:°\s*[cf]|[cf]|%|bpm|mmhg|kg|lbs?)?(?![a-z0-9])/gi;
-
-const DATE_PATTERN = /(?<!\d)(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})(?!\d)/g;
-
-const PAGE_PATTERN = /^\[(Page \d+(?: · OCR)?|Frame \d+)\]\s*/;
-
-const DIAGNOSIS_HEADER_PATTERN =
-  /^(?:primary diagnosis|secondary diagnosis|diagnoses|diagnosis|dx|assessment|impression|active problems|problem list)\s*:\s*(.+)$/i;
-
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function snippet(line: string, start: number, end: number): string {
-  const left = Math.max(0, start - 90);
-  const right = Math.min(line.length, end + 90);
-  return line.slice(left, right).slice(0, MAX_SNIPPET_CHARS);
-}
-
-function contextSegment(line: string, start: number, end: number): string {
-  const leftStop = Math.max(
-    line.lastIndexOf('.', start - 1),
-    line.lastIndexOf('!', start - 1),
-    line.lastIndexOf('?', start - 1),
-  );
-  const sentenceStart = leftStop + 1;
-  const stops = ['.', '!', '?']
-    .map((m) => line.indexOf(m, end))
-    .filter((pos) => pos >= 0);
-  const sentenceEnd = stops.length > 0 ? Math.min(...stops) + 1 : line.length;
-  const sentence = line.slice(sentenceStart, sentenceEnd);
-  const relStart = start - sentenceStart;
-  const relEnd = end - sentenceStart;
-
-  let left = 0;
-  let right = sentence.length;
-  const boundaryRe = /;|\bbut\b|\bhowever\b/gi;
-  let match: RegExpExecArray | null;
-  while ((match = boundaryRe.exec(sentence)) !== null) {
-    if (match.index + match[0].length <= relStart) {
-      left = match.index + match[0].length;
-    } else if (match.index >= relEnd) {
-      right = match.index;
-      break;
-    }
+  if (FAMILY_BEFORE_RE.test(localBefore)) {
+    return { status: 'family_history', reason: 'Preceded by family history cue' };
   }
-  return sentence.slice(left, right).toLowerCase();
+  if (NEGATION_BEFORE_RE.test(localBefore)) {
+    return { status: 'negated', reason: 'Preceded by negation cue in same clause' };
+  }
+  if (UNCERTAIN_BEFORE_RE.test(localBefore)) {
+    return { status: 'uncertain', reason: 'Uncertain / rule-out language (not codable in home health)' };
+  }
+  if (HISTORICAL_BEFORE_RE.test(localBefore)) {
+    return { status: 'historical', reason: 'Historical / resolved condition cue' };
+  }
+  return { status: 'active' };
 }
 
-function contextFlags(line: string, start: number, end: number): string[] {
-  const seg = contextSegment(line, start, end);
-  const flags: string[] = [];
-  if (NEGATION_CUES.some((re) => re.test(seg))) flags.push('possible_negated');
-  if (HISTORICAL_CUES.some((re) => re.test(seg))) flags.push('possible_historical');
-  if (UNCERTAIN_CUES.some((re) => re.test(seg))) flags.push('possible_uncertain');
-  return flags;
+export function detectLaterality(text: string): 'left' | 'right' | 'bilateral' | null {
+  if (/\bbilateral(?:ly)?\b/i.test(text)) return 'bilateral';
+  if (/\bleft\b/i.test(text)) return 'left';
+  if (/\bright\b/i.test(text)) return 'right';
+  return null;
 }
 
-export function extractEvidenceFromText(
-  text: string,
-  mode: 'legacy_8_term' | 'expanded_homecare' = 'expanded_homecare',
-): ExtractedEvidence[] {
-  const candidates: ExtractedEvidence[] = [];
-  const seen = new Set<string>();
-  const conditionSpansByLine = new Map<string, Array<[number, number]>>();
+export function detectAcuity(text: string): 'acute' | 'chronic' | 'acute_on_chronic' | null {
+  if (/\bacute\s*(?:on|and)\s*chronic\b/i.test(text)) return 'acute_on_chronic';
+  if (/\bchronic\b/i.test(text)) return 'chronic';
+  if (/\bacute\b/i.test(text)) return 'acute';
+  return null;
+}
 
-  const add = (
-    category: EvidenceCategory,
-    value: string,
-    location: string,
-    srcSnippet: string,
-    flags: string[],
-  ) => {
-    const clean = value.trim();
-    if (!clean) return;
-    const key = `${category}|${clean.toLowerCase()}|${location}|${srcSnippet.toLowerCase()}|${flags.join(',')}`;
-    if (seen.has(key) || candidates.length >= MAX_CANDIDATES) return;
-    seen.add(key);
-    candidates.push({
-      id: `ev-${candidates.length + 1}`,
-      category,
-      candidate_text: clean,
-      source_location: location,
-      source_snippet: srcSnippet,
-      review_status: 'needs_review',
-      context_flags: flags,
-      extractor: mode,
-    });
-  };
+export interface ParsedLine {
+  index: number;
+  raw: string;
+  clean: string;
+  sourceLocation: string;
+}
 
-  let location = 'Line 1';
-  const lines = text.split(/\r?\n/);
+export function parseDocumentLines(noteText: string): ParsedLine[] {
+  const rawLines = noteText.split(/\r?\n/);
+  const result: ParsedLine[] = [];
+  let currentPage: number | null = null;
 
-  for (let i = 0; i < lines.length; i++) {
-    let line = lines[i].trim();
-    if (!line) continue;
-
-    const pageMatch = PAGE_PATTERN.exec(line);
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const raw = rawLines[i];
+    const pageMatch = raw.match(/\[Page\s+(\d+)[^\]]*\]/i);
     if (pageMatch) {
-      location = pageMatch[1];
-      line = line.slice(pageMatch[0].length).trim();
-      if (!line) continue;
-    } else if (!location.startsWith('Page') && !location.startsWith('Frame')) {
-      location = `Line ${i + 1}`;
+      currentPage = Number(pageMatch[1]);
+    }
+    const clean = raw.replace(/\[Page\s+\d+[^\]]*\]/gi, '').trim();
+    if (!clean) continue;
+    const sourceLocation = currentPage ? `Page ${currentPage}, Line ${i + 1}` : `Line ${i + 1}`;
+    result.push({ index: i, raw, clean, sourceLocation });
+  }
+  return result;
+}
+
+export function extractMedicationAndOasisEvidence(noteText: string): {
+  medications: Array<ExtractedEvidence & { zCode: string }>;
+  oasisCues: ExtractedEvidence[];
+  oasisReadinessScore: number;
+} {
+  const lines = parseDocumentLines(noteText);
+  const medications: Array<ExtractedEvidence & { zCode: string }> = [];
+  const seenZ = new Set<string>();
+  const oasisCues: ExtractedEvidence[] = [];
+  const seenCue = new Set<string>();
+
+  for (const line of lines) {
+    for (const rule of MEDICATION_RULES) {
+      const m = rule.pattern.exec(line.clean);
+      if (!m) continue;
+      const { status, reason } = isPrecededByStatus(line.clean, m.index);
+      if (status !== 'active') continue;
+      if (seenZ.has(rule.zCode)) continue;
+      seenZ.add(rule.zCode);
+      medications.push({
+        id: `med-${rule.zCode}`,
+        category: rule.zCode === 'Z99.81' ? 'device' : 'medication',
+        text: rule.label,
+        normalized: rule.label.toLowerCase(),
+        status: 'active',
+        laterality: null,
+        acuity: null,
+        sourceLocation: line.sourceLocation,
+        verbatimQuote: line.clean,
+        lineIndex: line.index,
+        zCode: rule.zCode,
+        reason,
+      });
     }
 
-    const lineKey = `${i}:${location}`;
-    const usedSpans: Array<[number, number]> = [];
-    conditionSpansByLine.set(lineKey, usedSpans);
-
-    const isOverlapping = (s: number, e: number) =>
-      usedSpans.some(([us, ue]) => s < ue && e > us);
-
-    // Structured section header extraction (expanded mode only)
-    if (mode === 'expanded_homecare') {
-      const headerMatch = DIAGNOSIS_HEADER_PATTERN.exec(line);
-      if (headerMatch) {
-        const body = headerMatch[1];
-        const parts = body
-          .split(/[;•|]+|\.\s+(?=[A-Z])/)
-          .map((p) => p.trim())
-          .filter(Boolean);
-        for (const part of parts) {
-          const cleaned = part.replace(/^\d+[.)]\s*/, '').replace(/\.$/, '').trim();
-          // Skip full negated/non-diagnosis trailing sentences captured after a diagnosis line
-          if (/^(?:denies|no |patient |vitals|plan|medication|negative for)\b/i.test(cleaned)) {
-            continue;
-          }
-          if (cleaned.length >= 3 && cleaned.length <= 140) {
-            const idx = line.indexOf(cleaned);
-            const start = idx >= 0 ? idx : 0;
-            const end = start + cleaned.length;
-            add(
-              'condition_candidate',
-              cleaned,
-              location,
-              snippet(line, start, end),
-              contextFlags(line, start, end),
-            );
-            usedSpans.push([start, end]);
-          }
-        }
+    for (const cue of OASIS_CUES) {
+      if (seenCue.has(cue.label)) continue;
+      if (cue.pattern.test(line.clean)) {
+        seenCue.add(cue.label);
+        oasisCues.push({
+          id: `oasis-${seenCue.size}`,
+          category: 'oasis_cue',
+          text: cue.label,
+          normalized: cue.label.toLowerCase(),
+          status: 'active',
+          laterality: null,
+          acuity: null,
+          sourceLocation: line.sourceLocation,
+          verbatimQuote: line.clean,
+          lineIndex: line.index,
+        });
       }
-    }
-
-    const condTerms =
-      mode === 'legacy_8_term' ? LEGACY_CONDITION_TERMS : EXPANDED_CONDITION_TERMS;
-    for (const term of condTerms) {
-      const re = new RegExp(`\\b${escapeRegex(term)}\\b`, 'gi');
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(line)) !== null) {
-        const s = m.index;
-        const e = s + m[0].length;
-        if (mode === 'expanded_homecare' && isOverlapping(s, e)) continue;
-        usedSpans.push([s, e]);
-        add(
-          'condition_candidate',
-          m[0],
-          location,
-          snippet(line, s, e),
-          contextFlags(line, s, e),
-        );
-      }
-    }
-
-    for (const term of INTERVENTION_TERMS) {
-      const re = new RegExp(`\\b${escapeRegex(term)}\\b`, 'gi');
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(line)) !== null) {
-        add(
-          'intervention_candidate',
-          m[0],
-          location,
-          snippet(line, m.index, m.index + m[0].length),
-          contextFlags(line, m.index, m.index + m[0].length),
-        );
-      }
-    }
-
-    for (const term of SYMPTOM_TERMS) {
-      const re = new RegExp(`\\b${escapeRegex(term)}\\b`, 'gi');
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(line)) !== null) {
-        add(
-          'symptom_candidate',
-          m[0],
-          location,
-          snippet(line, m.index, m.index + m[0].length),
-          contextFlags(line, m.index, m.index + m[0].length),
-        );
-      }
-    }
-
-    const medRe = /\b(?:medication|medicine|drug|meds)\s*:\s*([^.;,|]+)/gi;
-    let medMatch: RegExpExecArray | null;
-    while ((medMatch = medRe.exec(line)) !== null) {
-      add(
-        'medication_candidate',
-        medMatch[1].trim(),
-        location,
-        snippet(line, medMatch.index, medMatch.index + medMatch[0].length),
-        contextFlags(line, medMatch.index, medMatch.index + medMatch[0].length),
-      );
-    }
-
-    VITAL_PATTERN.lastIndex = 0;
-    let vitalMatch: RegExpExecArray | null;
-    while ((vitalMatch = VITAL_PATTERN.exec(line)) !== null) {
-      add(
-        'vital_sign_candidate',
-        vitalMatch[0].trim(),
-        location,
-        snippet(line, vitalMatch.index, vitalMatch.index + vitalMatch[0].length),
-        contextFlags(line, vitalMatch.index, vitalMatch.index + vitalMatch[0].length),
-      );
-    }
-
-    DATE_PATTERN.lastIndex = 0;
-    let dateMatch: RegExpExecArray | null;
-    while ((dateMatch = DATE_PATTERN.exec(line)) !== null) {
-      add(
-        'date_candidate',
-        dateMatch[0],
-        location,
-        snippet(line, dateMatch.index, dateMatch.index + dateMatch[0].length),
-        contextFlags(line, dateMatch.index, dateMatch.index + dateMatch[0].length),
-      );
     }
   }
 
-  return candidates;
+  return {
+    medications,
+    oasisCues,
+    oasisReadinessScore: Math.min(100, Math.round((oasisCues.length / OASIS_CUES.length) * 100)),
+  };
 }

@@ -1,195 +1,152 @@
 export interface IcdRecord {
-  rawCode: string;
   code: string;
+  rawCode: string;
   billable: boolean;
   shortDesc: string;
   longDesc: string;
+  chapter: string;
   parentCode: string | null;
-  normalizedLong: string;
-  normalizedShort: string;
-  tokens: string[];
 }
 
-export interface IcdManifest {
-  jurisdiction: string;
-  code_system: string;
-  release: string;
-  publisher: string;
-  effective_from: string;
-  effective_to: string;
-  source_artifact: string;
-  source_zip_sha256: string;
-  order_file_sha256: string;
-  tabular_xml_file?: string;
-  tabular_xml_sha256?: string;
-  codes_with_rules?: number;
-  total_records: number;
-  billable_records: number;
-  header_records: number;
-  note: string;
+export interface CodeMatch {
+  record: IcdRecord;
+  score: number;
+  method: 'exact_code' | 'exact_phrase' | 'token_assisted';
 }
 
-export interface RawRuleEntry {
-  includes?: string[];
+export interface IcdChapterMeta {
+  id: string;
+  label: string;
+  range: string;
+  count: number;
+  billableCount: number;
+}
+
+export interface TabularRuleEntry {
   excludes1?: string[];
   excludes2?: string[];
   codeFirst?: string[];
   useAdditionalCode?: string[];
   codeAlso?: string[];
-  notes?: string[];
-  seventhChar?: string[];
+  includes?: string[];
 }
 
-export interface RuleNoteItem {
-  sourceCode: string;
-  text: string;
+export interface EffectiveTabularRules {
+  code: string;
+  inheritedFrom: string[];
+  excludes1: string[];
+  excludes2: string[];
+  codeFirst: string[];
+  useAdditionalCode: string[];
+  codeAlso: string[];
+  includes: string[];
 }
 
-export interface EffectiveRules {
-  includes: RuleNoteItem[];
-  excludes1: RuleNoteItem[];
-  excludes2: RuleNoteItem[];
-  codeFirst: RuleNoteItem[];
-  useAdditionalCode: RuleNoteItem[];
-  codeAlso: RuleNoteItem[];
-  notes: RuleNoteItem[];
-  seventhChar: RuleNoteItem[];
-}
-
-export interface ValidationIssue {
-  severity: 'error' | 'warning' | 'info';
-  ruleType:
-    | 'excludes1_conflict'
-    | 'non_billable'
-    | 'duplicate_code'
-    | 'code_first_primary'
-    | 'code_first'
-    | 'use_additional_code'
-    | 'code_also'
-    | 'seventh_char_required';
+export interface TabularValidationIssue {
+  id: string;
   code: string;
   relatedCode?: string;
-  sourceRuleCode?: string;
+  severity: 'error' | 'warning' | 'info';
+  ruleType: 'Excludes1' | 'CodeFirst' | 'UseAdditionalCode' | 'CodeAlso';
   message: string;
 }
 
-export interface CodeMatch {
-  code: string;
-  rawCode: string;
-  title: string;
-  shortDesc: string;
-  billable: boolean;
-  score: number;
-  matchMethod: 'approved_exact_alias' | 'token_assisted' | 'code_selected';
-  parentCode: string | null;
+export interface IcdManifestInfo {
+  release: string;
+  publisher: string;
+  effectiveFrom: string;
+  effectiveTo: string;
+  orderFileSha256: string;
+  tabularXmlSha256: string;
+  codesWithRules: number;
 }
 
+const CHAPTER_RANGES: Array<{ id: string; label: string; range: string; matches: (code: string) => boolean }> = [
+  { id: 'A00-B99', label: 'Infectious & Parasitic', range: 'A00–B99', matches: (c) => /^[AB]/.test(c) },
+  { id: 'C00-D49', label: 'Neoplasms', range: 'C00–D49', matches: (c) => /^C|^D[0-4]/.test(c) },
+  { id: 'D50-D89', label: 'Blood & Immune', range: 'D50–D89', matches: (c) => /^D[5-8]/.test(c) },
+  { id: 'E00-E89', label: 'Endocrine & Metabolic', range: 'E00–E89', matches: (c) => /^E/.test(c) },
+  { id: 'F01-F99', label: 'Mental & Behavioral', range: 'F01–F99', matches: (c) => /^F/.test(c) },
+  { id: 'G00-G99', label: 'Nervous System', range: 'G00–G99', matches: (c) => /^G/.test(c) },
+  { id: 'H00-H59', label: 'Eye & Adnexa', range: 'H00–H59', matches: (c) => /^H[0-5]/.test(c) },
+  { id: 'H60-H95', label: 'Ear & Mastoid', range: 'H60–H95', matches: (c) => /^H[6-9]/.test(c) },
+  { id: 'I00-I99', label: 'Circulatory System', range: 'I00–I99', matches: (c) => /^I/.test(c) },
+  { id: 'J00-J99', label: 'Respiratory System', range: 'J00–J99', matches: (c) => /^J/.test(c) },
+  { id: 'K00-K95', label: 'Digestive System', range: 'K00–K95', matches: (c) => /^K/.test(c) },
+  { id: 'L00-L99', label: 'Skin & Subcutaneous', range: 'L00–L99', matches: (c) => /^L/.test(c) },
+  { id: 'M00-M99', label: 'Musculoskeletal', range: 'M00–M99', matches: (c) => /^M/.test(c) },
+  { id: 'N00-N99', label: 'Genitourinary System', range: 'N00–N99', matches: (c) => /^N/.test(c) },
+  { id: 'R00-R99', label: 'Symptoms & Signs', range: 'R00–R99', matches: (c) => /^R/.test(c) },
+  { id: 'S00-T88', label: 'Injury & Poisoning', range: 'S00–T88', matches: (c) => /^[ST]/.test(c) },
+  { id: 'Z00-Z99', label: 'Health Status & Aftercare', range: 'Z00–Z99', matches: (c) => /^Z/.test(c) },
+];
+
 const STOP_WORDS = new Set([
-  'the', 'and', 'for', 'with', 'without', 'due', 'from', 'into', 'other',
-  'unspecified', 'not', 'elsewhere', 'classified', 'type', 'of', 'in', 'to',
-  'on', 'at', 'by', 'or', 'as', 'is', 'an', 'a', 'no', 'has', 'had', 'have',
+  'the', 'and', 'for', 'from', 'that', 'this', 'into', 'onto', 'due',
+  'caused', 'other', 'unspecified', 'not', 'elsewhere', 'classified', 'nec', 'nos',
 ]);
 
-// Common clinical shorthand -> expanded CDC ICD-10-CM phrasing for token-assisted matching
-const CLINICAL_SYNONYMS: Record<string, string[]> = {
-  dm2: ['type 2', 'diabetes', 'mellitus'],
-  t2dm: ['type 2', 'diabetes', 'mellitus'],
-  t1dm: ['type 1', 'diabetes', 'mellitus'],
-  dm: ['diabetes', 'mellitus'],
-  htn: ['essential', 'primary', 'hypertension'],
-  chf: ['heart', 'failure'],
-  hfref: ['systolic', 'heart', 'failure'],
-  hfpef: ['diastolic', 'heart', 'failure'],
-  copd: ['chronic', 'obstructive', 'pulmonary', 'disease'],
-  ckd: ['chronic', 'kidney', 'disease'],
-  uti: ['urinary', 'tract', 'infection'],
-  cva: ['cerebral', 'infarction', 'stroke'],
-  dvt: ['deep', 'vein', 'thrombosis', 'embolism'],
-  afib: ['atrial', 'fibrillation'],
-  sob: ['shortness', 'breath', 'dyspnea'],
-  cad: ['atherosclerotic', 'heart', 'disease'],
-  pad: ['peripheral', 'vascular', 'disease'],
-  gerd: ['gastro', 'esophageal', 'reflux'],
-  bph: ['benign', 'prostatic', 'hyperplasia'],
-  oa: ['osteoarthritis'],
-  ra: ['rheumatoid', 'arthritis'],
-  bedsore: ['pressure', 'ulcer'],
-  decubitus: ['pressure', 'ulcer'],
-};
-
 export function formatIcdCode(rawCode: string): string {
-  const clean = rawCode.trim().toUpperCase().replace(/\./g, '');
+  const clean = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (clean.length <= 3) return clean;
   return `${clean.slice(0, 3)}.${clean.slice(3)}`;
 }
 
-export function normalizePhrase(value: string): string {
-  return (value.toLowerCase().match(/[a-z0-9]+/g) ?? []).join(' ');
+export function normalizePhrase(text: string): string {
+  return text.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9.\s-]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-export function tokenize(value: string): string[] {
-  const raw = value.toLowerCase().match(/[a-z0-9]+/g) ?? [];
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const tok of raw) {
-    if (tok.length <= 1 && !/^\d$/.test(tok)) continue;
-    if (STOP_WORDS.has(tok)) continue;
-    if (!seen.has(tok)) {
-      seen.add(tok);
-      out.push(tok);
-    }
-  }
-  return out;
+export function tokenize(text: string): string[] {
+  return normalizePhrase(text)
+    .replace(/-/g, ' ')
+    .split(' ')
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
 }
 
-function expandClinicalTokens(phrase: string): string[] {
-  const base = phrase.toLowerCase().match(/[a-z0-9]+/g) ?? [];
-  const expanded: string[] = [];
-  const seen = new Set<string>();
-  const push = (t: string) => {
-    if (t.length <= 1 && !/^\d$/.test(t)) return;
-    if (STOP_WORDS.has(t)) return;
-    if (!seen.has(t)) {
-      seen.add(t);
-      expanded.push(t);
-    }
-  };
-  for (const tok of base) {
-    const syn = CLINICAL_SYNONYMS[tok];
-    if (syn) {
-      for (const s of syn) {
-        for (const sub of s.split(' ')) push(sub);
-      }
-    } else {
-      push(tok);
-    }
+export function detectChapter(formattedCode: string): string {
+  for (const ch of CHAPTER_RANGES) {
+    if (ch.matches(formattedCode)) return ch.id;
   }
-  return expanded;
+  return 'OTHER';
+}
+
+function extractRuleCodeRefs(note: string): string[] {
+  const matches = note.match(/\b[A-TV-Z][0-9]{2}(?:\.[0-9A-Z]{1,4})?(?:-|\.\-)?/g) ?? [];
+  return matches.map((m) => m.replace(/\.?-$/, '').toUpperCase());
+}
+
+function matchesCodePrefix(targetCode: string, refPrefix: string): boolean {
+  const cleanTarget = targetCode.replace(/\./g, '').toUpperCase();
+  const cleanRef = refPrefix.replace(/\./g, '').toUpperCase();
+  return cleanRef.length >= 3 && cleanTarget.startsWith(cleanRef);
 }
 
 export class Icd10CmIndexCore {
-  public readonly manifest: IcdManifest;
   public readonly records: IcdRecord[] = [];
-  private readonly byRawCode = new Map<string, IcdRecord>();
-  private readonly exactIndex = new Map<string, IcdRecord[]>();
-  private readonly tokenPostings = new Map<string, number[]>();
-  private readonly childrenByParent = new Map<string, IcdRecord[]>();
-  private readonly rulesByCode = new Map<string, RawRuleEntry>();
+  public readonly byCode = new Map<string, IcdRecord>();
+  public readonly byRawCode = new Map<string, IcdRecord>();
+  public readonly byPhrase = new Map<string, IcdRecord[]>();
+  public readonly childrenByCode = new Map<string, IcdRecord[]>();
+  public readonly tokenIndex = new Map<string, number[]>();
+  public readonly rulesByCode: Record<string, TabularRuleEntry>;
+  public readonly release = 'FY2027';
+  public readonly codeSystem = 'ICD-10-CM';
+  public readonly totalRecords: number;
+  public readonly billableRecords: number;
+  public readonly headerRecords: number;
+  public readonly rulesCount: number;
+  public readonly chapters: IcdChapterMeta[] = [];
 
-  constructor(
-    manifest: IcdManifest,
-    tsvText: string,
-    parsedRules?: Record<string, RawRuleEntry> | null,
-  ) {
-    this.manifest = manifest;
-    if (parsedRules) {
-      for (const [key, val] of Object.entries(parsedRules)) {
-        this.rulesByCode.set(key.toUpperCase(), val);
-      }
-    }
+  constructor(rawTsv: string, rulesMap: Record<string, TabularRuleEntry> = {}) {
+    this.rulesByCode = rulesMap;
+    this.rulesCount = Object.keys(rulesMap).length;
 
-    const lines = tsvText.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
+    const lines = rawTsv.split(/\r?\n/);
+    const chapterStats = new Map<string, { count: number; billable: number }>();
+    let billableCount = 0;
+
+    for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
       if (!line) continue;
       const parts = line.split('\t');
@@ -198,388 +155,323 @@ export class Icd10CmIndexCore {
       const billable = parts[1].trim() === '1';
       const shortDesc = parts[2].trim();
       const longDesc = parts[3].trim();
-      if (!rawCode || !longDesc) continue;
-
       const code = formatIcdCode(rawCode);
-      const normalizedLong = normalizePhrase(longDesc);
-      const normalizedShort = normalizePhrase(shortDesc);
-      const tokens = Array.from(new Set([...tokenize(longDesc), ...tokenize(shortDesc)]));
+      const chapter = detectChapter(code);
 
       const rec: IcdRecord = {
-        rawCode,
         code,
+        rawCode,
         billable,
         shortDesc,
         longDesc,
+        chapter,
         parentCode: null,
-        normalizedLong,
-        normalizedShort,
-        tokens,
       };
       const idx = this.records.length;
       this.records.push(rec);
+      this.byCode.set(code, rec);
       this.byRawCode.set(rawCode, rec);
+      if (billable) billableCount += 1;
 
-      const existingLong = this.exactIndex.get(normalizedLong);
-      if (existingLong) existingLong.push(rec);
-      else this.exactIndex.set(normalizedLong, [rec]);
+      const st = chapterStats.get(chapter) ?? { count: 0, billable: 0 };
+      st.count += 1;
+      if (billable) st.billable += 1;
+      chapterStats.set(chapter, st);
 
-      if (normalizedShort && normalizedShort !== normalizedLong) {
-        const existingShort = this.exactIndex.get(normalizedShort);
-        if (existingShort) existingShort.push(rec);
-        else this.exactIndex.set(normalizedShort, [rec]);
+      const normLong = normalizePhrase(longDesc);
+      const normShort = normalizePhrase(shortDesc);
+      if (normLong) {
+        const list = this.byPhrase.get(normLong) ?? [];
+        list.push(rec);
+        this.byPhrase.set(normLong, list);
+      }
+      if (normShort && normShort !== normLong) {
+        const list = this.byPhrase.get(normShort) ?? [];
+        list.push(rec);
+        this.byPhrase.set(normShort, list);
       }
 
-      for (const tok of tokens) {
-        const list = this.tokenPostings.get(tok);
-        if (list) list.push(idx);
-        else this.tokenPostings.set(tok, [idx]);
+      const uniqueTokens = new Set(tokenize(`${longDesc} ${shortDesc}`));
+      for (const tok of uniqueTokens) {
+        const arr = this.tokenIndex.get(tok);
+        if (arr) arr.push(idx);
+        else this.tokenIndex.set(tok, [idx]);
       }
     }
 
-    // Populate parent/child hierarchy using code prefixes
     for (const rec of this.records) {
-      let parent: IcdRecord | undefined;
-      for (let len = rec.rawCode.length - 1; len >= 3; len--) {
-        const prefix = rec.rawCode.slice(0, len);
-        const candidate = this.byRawCode.get(prefix);
-        if (candidate) {
-          parent = candidate;
+      let cur = rec.rawCode;
+      while (cur.length > 3) {
+        cur = cur.slice(0, cur.length - 1);
+        const parentFormatted = formatIcdCode(cur);
+        if (this.byCode.has(parentFormatted)) {
+          rec.parentCode = parentFormatted;
+          const children = this.childrenByCode.get(parentFormatted) ?? [];
+          children.push(rec);
+          this.childrenByCode.set(parentFormatted, children);
           break;
         }
       }
-      if (parent) {
-        rec.parentCode = parent.code;
-        const list = this.childrenByParent.get(parent.rawCode);
-        if (list) list.push(rec);
-        else this.childrenByParent.set(parent.rawCode, [rec]);
-      }
     }
+
+    this.totalRecords = this.records.length;
+    this.billableRecords = billableCount;
+    this.headerRecords = this.totalRecords - billableCount;
+    this.chapters = CHAPTER_RANGES.map((ch) => {
+      const st = chapterStats.get(ch.id) ?? { count: 0, billable: 0 };
+      return {
+        id: ch.id,
+        label: ch.label,
+        range: ch.range,
+        count: st.count,
+        billableCount: st.billable,
+      };
+    }).filter((c) => c.count > 0);
   }
 
-  public getEffectiveRules(input: string): EffectiveRules {
-    const formatted = formatIcdCode(input);
-    const clean = formatted.replace(/\./g, '');
-    const out: EffectiveRules = {
-      includes: [],
+  public getByCode(code: string): IcdRecord | undefined {
+    const clean = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return this.byRawCode.get(clean);
+  }
+
+  public getChildren(code: string): IcdRecord[] {
+    const rec = this.getByCode(code);
+    if (!rec) return [];
+    return this.childrenByCode.get(rec.code) ?? [];
+  }
+
+  public getAncestors(code: string): IcdRecord[] {
+    const rec = this.getByCode(code);
+    if (!rec) return [];
+    const ancestors: IcdRecord[] = [];
+    let cur = rec.parentCode;
+    while (cur) {
+      const p = this.byCode.get(cur);
+      if (!p) break;
+      ancestors.unshift(p);
+      cur = p.parentCode;
+    }
+    return ancestors;
+  }
+
+  public getMoreSpecificSiblings(code: string): IcdRecord[] {
+    const rec = this.getByCode(code);
+    if (!rec || !rec.parentCode) return [];
+    const isUnspecified = /\bunspecified\b|\bnot otherwise specified\b/i.test(rec.longDesc);
+    if (!isUnspecified) return [];
+    return (this.childrenByCode.get(rec.parentCode) ?? []).filter(
+      (sib) => sib.billable && sib.code !== rec.code && !/\bunspecified\b/i.test(sib.longDesc),
+    );
+  }
+
+  public getEffectiveRules(code: string): EffectiveTabularRules {
+    const rec = this.getByCode(code);
+    const out: EffectiveTabularRules = {
+      code: rec?.code ?? code.toUpperCase(),
+      inheritedFrom: [],
       excludes1: [],
       excludes2: [],
       codeFirst: [],
       useAdditionalCode: [],
       codeAlso: [],
-      notes: [],
-      seventhChar: [],
+      includes: [],
     };
-    const seen = new Set<string>();
-    const chain: string[] = [];
-    // Walk exact code -> parent prefixes down to 3-char category
-    for (let len = clean.length; len >= 3; len--) {
-      chain.push(formatIcdCode(clean.slice(0, len)));
-    }
-    for (const key of chain) {
-      const entry = this.rulesByCode.get(key);
-      if (!entry) continue;
-      for (const field of [
-        'includes',
-        'excludes1',
-        'excludes2',
-        'codeFirst',
-        'useAdditionalCode',
-        'codeAlso',
-        'notes',
-        'seventhChar',
-      ] as const) {
-        const list = entry[field];
-        if (!list) continue;
-        for (const text of list) {
-          const dedupeKey = `${field}|${text}`;
-          if (seen.has(dedupeKey)) continue;
-          seen.add(dedupeKey);
-          out[field].push({ sourceCode: key, text });
-        }
+    if (!rec) return out;
+
+    const chain = [...this.getAncestors(rec.code), rec];
+    const pushUnique = (target: string[], items: string[] | undefined) => {
+      if (!items) return;
+      for (const item of items) {
+        if (item && !target.includes(item)) target.push(item);
       }
+    };
+
+    for (const node of chain) {
+      const entry = this.rulesByCode[node.code] ?? this.rulesByCode[node.rawCode];
+      if (!entry) continue;
+      if (node.code !== rec.code) out.inheritedFrom.push(node.code);
+      pushUnique(out.excludes1, entry.excludes1);
+      pushUnique(out.excludes2, entry.excludes2);
+      pushUnique(out.codeFirst, entry.codeFirst);
+      pushUnique(out.useAdditionalCode, entry.useAdditionalCode);
+      pushUnique(out.codeAlso, entry.codeAlso);
+      pushUnique(out.includes, entry.includes);
     }
+
     return out;
   }
 
-  public validateCodeSet(codes: string[]): ValidationIssue[] {
-    const issues: ValidationIssue[] = [];
-    const seenRaw = new Set<string>();
-    const normalizedCodes: Array<{ raw: string; formatted: string; rec: IcdRecord | undefined; index: number }> = [];
+  /**
+   * Checks a final code list against official CDC FY2027 Tabular XML rules
+   * (Excludes1 conflicts, CodeFirst reminders, UseAdditionalCode reminders).
+   */
+  public validateCodeSet(codes: string[]): TabularValidationIssue[] {
+    const issues: TabularValidationIssue[] = [];
+    const seen = new Set<string>();
+    const uniqueCodes = [...new Set(codes.map((c) => c.toUpperCase()))];
 
-    for (let i = 0; i < codes.length; i++) {
-      const raw = codes[i].trim().toUpperCase().replace(/\./g, '');
-      if (!raw) continue;
-      const formatted = formatIcdCode(raw);
-      const rec = this.byRawCode.get(raw);
-      normalizedCodes.push({ raw, formatted, rec, index: i });
+    for (const code of uniqueCodes) {
+      const rules = this.getEffectiveRules(code);
 
-      if (seenRaw.has(raw)) {
-        issues.push({
-          severity: 'warning',
-          ruleType: 'duplicate_code',
-          code: formatted,
-          message: `Duplicate diagnosis code ${formatted} appears more than once in the sequence.`,
-        });
-      }
-      seenRaw.add(raw);
-
-      if (!rec) {
-        issues.push({
-          severity: 'error',
-          ruleType: 'non_billable',
-          code: formatted,
-          message: `${formatted} was not found in the CDC FY2027 ICD-10-CM order file.`,
-        });
-        continue;
-      }
-
-      if (!rec.billable) {
-        issues.push({
-          severity: 'error',
-          ruleType: 'non_billable',
-          code: formatted,
-          message: `${formatted} is a non-billable header category. Select a more specific billable child code.`,
-        });
-      }
-    }
-
-    // Check official CDC rules for each selected code
-    const codePrefixPattern = /\b([A-TV-Z][0-9][0-9A-Z](?:\.[0-9A-Z]{1,4})?)(?:\.-|-\b)?/g;
-    const reportedPairs = new Set<string>();
-
-    for (const item of normalizedCodes) {
-      if (!item.rec) continue;
-      const rules = this.getEffectiveRules(item.raw);
-
-      // 1. Excludes1 cross-code conflict check
+      // Check Excludes1 pairs against other codes in the same chart
       for (const note of rules.excludes1) {
-        const refs = new Set<string>();
-        codePrefixPattern.lastIndex = 0;
-        let m: RegExpExecArray | null;
-        while ((m = codePrefixPattern.exec(note.text)) !== null) {
-          const refRaw = m[1].replace(/\./g, '').toUpperCase();
-          if (refRaw.length >= 3) refs.add(refRaw);
-        }
-        for (const other of normalizedCodes) {
-          if (other.raw === item.raw) continue;
-          // Do not self-conflict inside same 3-char family unless explicitly listed as sibling
-          const hit = Array.from(refs).some((prefix) => {
-            if (prefix.length === 3 && item.raw.startsWith(prefix) && other.raw.startsWith(prefix)) {
-              return false;
-            }
-            return other.raw === prefix || other.raw.startsWith(prefix);
-          });
-          if (hit) {
-            const pairKey = [item.formatted, other.formatted].sort().join('|');
-            if (!reportedPairs.has(pairKey)) {
-              reportedPairs.add(pairKey);
+        const refs = extractRuleCodeRefs(note);
+        for (const other of uniqueCodes) {
+          if (other === code) continue;
+          if (refs.some((ref) => matchesCodePrefix(other, ref))) {
+            const pairKey = `ex1:${[code, other].sort().join('|')}`;
+            if (!seen.has(pairKey)) {
+              seen.add(pairKey);
               issues.push({
+                id: pairKey,
+                code,
+                relatedCode: other,
                 severity: 'error',
-                ruleType: 'excludes1_conflict',
-                code: item.formatted,
-                relatedCode: other.formatted,
-                sourceRuleCode: note.sourceCode,
-                message: `Excludes1 conflict between ${item.formatted} and ${other.formatted} (per ${note.sourceCode}): "${note.text}"`,
+                ruleType: 'Excludes1',
+                message: `${code} and ${other} may not be coded together — ${note}`,
               });
             }
           }
         }
       }
 
-      // 2. Code First sequencing guidance (especially severe if listed as Primary M1021)
-      for (const note of rules.codeFirst) {
-        issues.push({
-          severity: item.index === 0 ? 'warning' : 'info',
-          ruleType: item.index === 0 ? 'code_first_primary' : 'code_first',
-          code: item.formatted,
-          sourceRuleCode: note.sourceCode,
-          message:
-            item.index === 0
-              ? `Primary diagnosis ${item.formatted} has a Code First rule (from ${note.sourceCode}): ${note.text}`
-              : `Code First note on ${item.formatted} (from ${note.sourceCode}): ${note.text}`,
-        });
+      // Surface concise UseAdditionalCode reminder when referenced code group is absent
+      if (rules.useAdditionalCode.length > 0) {
+        const joined = rules.useAdditionalCode.join(' ');
+        const refs = extractRuleCodeRefs(joined);
+        const satisfied = refs.some((ref) => uniqueCodes.some((other) => other !== code && matchesCodePrefix(other, ref)));
+        if (!satisfied && refs.length > 0) {
+          const key = `uac:${code}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            issues.push({
+              id: key,
+              code,
+              severity: 'info',
+              ruleType: 'UseAdditionalCode',
+              message: `If documented, consider adding secondary code per CDC guidance: ${rules.useAdditionalCode.slice(0, 3).join('; ')}`,
+            });
+          }
+        }
       }
 
-      // 3. Use Additional Code prompts (limit noise to top 2 per code)
-      for (const note of rules.useAdditionalCode.slice(0, 2)) {
-        issues.push({
-          severity: 'info',
-          ruleType: 'use_additional_code',
-          code: item.formatted,
-          sourceRuleCode: note.sourceCode,
-          message: `Use additional code (from ${note.sourceCode}): ${note.text}`,
-        });
-      }
-
-      // 4. 7th character extension reminder if non-billable or category requires extension
-      if (rules.seventhChar.length > 0 && !item.rec.billable) {
-        issues.push({
-          severity: 'warning',
-          ruleType: 'seventh_char_required',
-          code: item.formatted,
-          sourceRuleCode: rules.seventhChar[0].sourceCode,
-          message: `${item.formatted} requires a 7th-character extension (${rules.seventhChar[0].sourceCode}).`,
-        });
+      // Surface concise CodeFirst note if applicable
+      if (rules.codeFirst.length > 0) {
+        const key = `cf:${code}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          issues.push({
+            id: key,
+            code,
+            severity: 'warning',
+            ruleType: 'CodeFirst',
+            message: `Check underlying condition sequencing: ${rules.codeFirst.slice(0, 2).join('; ')}`,
+          });
+        }
       }
     }
 
     return issues;
   }
 
-  public getByCode(input: string): {
-    record: IcdRecord;
-    parent: IcdRecord | null;
-    children: IcdRecord[];
-    rules: EffectiveRules;
-  } | null {
-    const clean = input.trim().toUpperCase().replace(/\./g, '');
-    const record = this.byRawCode.get(clean);
-    if (!record) return null;
-    const parent = record.parentCode
-      ? this.byRawCode.get(record.parentCode.replace(/\./g, '')) ?? null
-      : null;
-    const children = (this.childrenByParent.get(clean) ?? []).slice(0, 60);
-    const rules = this.getEffectiveRules(clean);
-    return { record, parent, children, rules };
-  }
-
   public search(
     query: string,
-    options: { billableOnly?: boolean; headersOnly?: boolean; limit?: number } = {},
+    options: { billableOnly?: boolean; chapter?: string; limit?: number } = {},
   ): IcdRecord[] {
+    const { billableOnly = false, chapter = 'ALL', limit = 60 } = options;
     const trimmed = query.trim();
-    const limit = Math.min(Math.max(options.limit ?? 30, 1), 100);
-    const { billableOnly = false, headersOnly = false } = options;
-
     if (!trimmed) {
       const out: IcdRecord[] = [];
       for (const rec of this.records) {
         if (billableOnly && !rec.billable) continue;
-        if (headersOnly && rec.billable) continue;
+        if (chapter !== 'ALL' && rec.chapter !== chapter) continue;
         out.push(rec);
         if (out.length >= limit) break;
       }
       return out;
     }
 
-    const cleanCodeQuery = trimmed.toUpperCase().replace(/\./g, '');
-    const looksLikeCode = /^[A-Z][0-9A-Z]{1,6}$/.test(cleanCodeQuery);
-    const results: Array<{ rec: IcdRecord; score: number }> = [];
-
-    if (looksLikeCode) {
+    const upperClean = trimmed.toUpperCase().replace(/[^A-Z0-9.]/g, '');
+    if (/^[A-Z][0-9]/.test(upperClean)) {
+      const prefix = upperClean.replace(/\./g, '');
+      const exact: IcdRecord[] = [];
+      const prefixMatches: IcdRecord[] = [];
       for (const rec of this.records) {
         if (billableOnly && !rec.billable) continue;
-        if (headersOnly && rec.billable) continue;
-        if (rec.rawCode === cleanCodeQuery) {
-          results.push({ rec, score: 1000 });
-        } else if (rec.rawCode.startsWith(cleanCodeQuery)) {
-          results.push({ rec, score: 600 - rec.rawCode.length });
-        }
+        if (chapter !== 'ALL' && rec.chapter !== chapter) continue;
+        if (rec.rawCode === prefix) exact.push(rec);
+        else if (rec.rawCode.startsWith(prefix)) prefixMatches.push(rec);
+        if (prefixMatches.length >= limit * 2) break;
       }
-      if (results.length > 0) {
-        results.sort((a, b) => b.score - a.score || a.rec.rawCode.localeCompare(b.rec.rawCode));
-        return results.slice(0, limit).map((r) => r.rec);
+      return [...exact, ...prefixMatches].slice(0, limit);
+    }
+
+    const queryTokens = tokenize(trimmed);
+    if (queryTokens.length === 0) return [];
+
+    const counts = new Map<number, number>();
+    const sortedTokens = [...new Set(queryTokens)].sort(
+      (a, b) => (this.tokenIndex.get(a)?.length ?? 0) - (this.tokenIndex.get(b)?.length ?? 0),
+    );
+    const primaryCap = 6000;
+    for (const tok of sortedTokens) {
+      const postings = this.tokenIndex.get(tok);
+      if (!postings) continue;
+      const limitPostings = postings.length > primaryCap ? postings.slice(0, primaryCap) : postings;
+      for (let i = 0; i < limitPostings.length; i += 1) {
+        const docIdx = limitPostings[i];
+        counts.set(docIdx, (counts.get(docIdx) ?? 0) + 1);
       }
     }
 
     const normQuery = normalizePhrase(trimmed);
-    const queryTokens = expandClinicalTokens(trimmed);
-    if (queryTokens.length === 0) return [];
-
-    // Candidate accumulation using postings lists (start with rarest token for speed)
-    const postingLists = queryTokens
-      .map((tok) => ({ tok, list: this.tokenPostings.get(tok) ?? [] }))
-      .sort((a, b) => a.list.length - b.list.length);
-
-    if (postingLists[0].list.length === 0) return [];
-
-    const hitCounts = new Map<number, number>();
-    // Seed from up to 3 rarest posting lists
-    for (let i = 0; i < postingLists.length; i++) {
-      const list = postingLists[i].list;
-      if (i === 0 || list.length <= 12000) {
-        for (let j = 0; j < list.length; j++) {
-          const idx = list[j];
-          hitCounts.set(idx, (hitCounts.get(idx) ?? 0) + 1);
-        }
-      } else {
-        for (let j = 0; j < list.length; j++) {
-          const idx = list[j];
-          const c = hitCounts.get(idx);
-          if (c !== undefined) hitCounts.set(idx, c + 1);
-        }
-      }
-    }
-
     const minHits = queryTokens.length >= 3 ? Math.max(2, queryTokens.length - 1) : 1;
-    for (const [idx, hits] of hitCounts) {
+    const scored: Array<{ rec: IcdRecord; score: number }> = [];
+
+    for (const [docIdx, hits] of counts.entries()) {
       if (hits < minHits) continue;
-      const rec = this.records[idx];
+      const rec = this.records[docIdx];
       if (billableOnly && !rec.billable) continue;
-      if (headersOnly && rec.billable) continue;
+      if (chapter !== 'ALL' && rec.chapter !== chapter) continue;
 
+      const normLong = normalizePhrase(rec.longDesc);
       let score = hits * 30;
-      if (rec.normalizedLong === normQuery) score += 500;
-      else if (rec.normalizedShort === normQuery) score += 450;
-      else if (rec.normalizedLong.includes(normQuery)) score += 50;
-      else if (rec.normalizedShort.includes(normQuery)) score += 35;
+      if (normLong === normQuery) score += 120;
+      else if (normLong.includes(normQuery)) score += 45;
+      if (rec.billable) score += 8;
+      if (/\bunspecified\b/i.test(rec.longDesc)) score -= 6;
+      score -= Math.min(20, Math.abs(rec.longDesc.length - trimmed.length) * 0.15);
 
-      if (rec.billable) score += 20;
-      // Reward high precision so concise codes outrank narrower multi-qualifier codes
-      const precision = rec.tokens.length > 0 ? hits / rec.tokens.length : 0;
-      score += precision * 180;
-      // Favor concise exact descriptions over overly long obscure variants
-      score -= Math.min(rec.longDesc.length / 8, 25);
-
-      if (hits === queryTokens.length) score += 80;
-      results.push({ rec, score });
+      scored.push({ rec, score });
     }
 
-    results.sort((a, b) => b.score - a.score || a.rec.rawCode.localeCompare(b.rec.rawCode));
-    return results.slice(0, limit).map((r) => r.rec);
+    scored.sort((a, b) => b.score - a.score || a.rec.code.localeCompare(b.rec.code));
+    return scored.slice(0, limit).map((s) => s.rec);
   }
 
-  public matchExactAlias(phrase: string, includeHeaders: boolean): CodeMatch[] {
-    const norm = normalizePhrase(phrase);
-    if (!norm) return [];
-    const hits = this.exactIndex.get(norm) ?? [];
-    const filtered = includeHeaders ? hits : hits.filter((r) => r.billable);
-    return filtered.map((r) => ({
-      code: r.code,
-      rawCode: r.rawCode,
-      title: r.longDesc,
-      shortDesc: r.shortDesc,
-      billable: r.billable,
-      score: 100,
-      matchMethod: 'approved_exact_alias',
-      parentCode: r.parentCode,
-    }));
-  }
-
-  public matchTokenAssisted(phrase: string, includeHeaders: boolean, limit = 8): CodeMatch[] {
-    const exact = this.matchExactAlias(phrase, includeHeaders);
-    if (exact.length > 0) return exact.slice(0, limit);
-
-    const norm = normalizePhrase(phrase);
-    const matches = this.search(phrase, { billableOnly: !includeHeaders, limit: limit * 2 });
-    const expandedTokens = expandClinicalTokens(phrase);
-
-    return matches.slice(0, limit).map((r) => {
-      const overlap = expandedTokens.filter((t) => r.tokens.includes(t)).length;
-      const ratio = expandedTokens.length > 0 ? overlap / expandedTokens.length : 0;
-      const containsBonus = r.normalizedLong.includes(norm) ? 0.15 : 0;
-      const rawScore = Math.min(0.96, ratio * 0.8 + containsBonus);
-      return {
-        code: r.code,
-        rawCode: r.rawCode,
-        title: r.longDesc,
-        shortDesc: r.shortDesc,
-        billable: r.billable,
-        score: Math.round(rawScore * 100),
-        matchMethod: 'token_assisted',
-        parentCode: r.parentCode,
-      };
-    });
+  public matchBestBillable(phrase: string): CodeMatch | null {
+    const trimmed = phrase.trim();
+    if (!trimmed) return null;
+    const upperClean = trimmed.toUpperCase().replace(/[^A-Z0-9.]/g, '');
+    if (/^[A-Z][0-9][0-9A-Z.]{0,6}$/.test(upperClean)) {
+      const rec = this.getByCode(upperClean);
+      if (rec && rec.billable) return { record: rec, score: 100, method: 'exact_code' };
+    }
+    const norm = normalizePhrase(trimmed);
+    const exactList = this.byPhrase.get(norm);
+    if (exactList && exactList.length > 0) {
+      const billable = exactList.find((r) => r.billable);
+      if (billable) return { record: billable, score: 98, method: 'exact_phrase' };
+    }
+    const results = this.search(trimmed, { billableOnly: true, limit: 5 });
+    if (results.length === 0) return null;
+    const queryTokens = new Set(tokenize(trimmed));
+    const top = results[0];
+    const descTokens = new Set(tokenize(top.longDesc));
+    let overlap = 0;
+    for (const t of queryTokens) if (descTokens.has(t)) overlap += 1;
+    const coverage = queryTokens.size > 0 ? overlap / queryTokens.size : 0;
+    if (coverage < 0.6) return null;
+    return { record: top, score: Math.round(68 + coverage * 24), method: 'token_assisted' };
   }
 }

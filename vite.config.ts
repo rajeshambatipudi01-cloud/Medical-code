@@ -1,71 +1,19 @@
-import tailwindcss from '@tailwindcss/vite';
+import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import fs from 'fs';
-import path from 'path';
-import {defineConfig} from 'vite';
+import tailwindcss from '@tailwindcss/vite';
+import path from 'node:path';
 
 const rootDir = import.meta.dirname;
 
-export default defineConfig(() => {
-  return {
-    base: process.env.GITHUB_PAGES === 'true' ? './' : '/',
-    plugins: [
-      react(),
-      tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
-      {
-        name: 'copy-unbundled-src-assets',
-        apply: 'build',
-        closeBundle(error?: Error): void {
-          if (error) {
-            return;
-          }
-          const distDir = path.resolve(rootDir, 'dist');
-          const srcAssets = path.resolve(rootDir, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
-          }
-          if (process.env.GITHUB_PAGES === 'true' || process.env.VITE_STATIC_MODE === 'true') {
-            const srcData = path.resolve(rootDir, 'data');
-            const distData = path.resolve(distDir, 'data');
-            const dataFiles = [
-              'icd10cm-fy2027-manifest.json',
-              'icd10cm-fy2027-rules.json',
-              'icd10cm-fy2027.tsv',
-            ];
-            if (fs.existsSync(distDir) && fs.existsSync(srcData)) {
-              fs.mkdirSync(distData, {recursive: true});
-              for (const file of dataFiles) {
-                const from = path.join(srcData, file);
-                if (fs.existsSync(from)) {
-                  fs.copyFileSync(from, path.join(distData, file));
-                }
-              }
-            }
-          }
-        },
-      },
-    ],
-    // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
-    // with HMR disabled cannot split React across mismatched .vite/deps hashes.
-    optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      '@': path.resolve(rootDir, 'src'),
     },
-    resolve: {
-      dedupe: ['react', 'react-dom'],
-      alias: {
-        '@': path.resolve(rootDir, '.'),
-      },
-    },
-    server: {
-      // HMR is disabled in AI Studio via DISABLE_HMR env var.
-      // Do not modify—file watching is disabled to prevent flickering during agent edits.
-      hmr: process.env.DISABLE_HMR !== 'true',
-      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
-    },
-  };
+  },
+  server: {
+    port: 3000,
+    host: '0.0.0.0',
+  },
 });

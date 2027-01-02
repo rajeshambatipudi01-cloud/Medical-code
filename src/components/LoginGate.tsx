@@ -1,222 +1,168 @@
-import { useState } from 'react';
-import type { FormEvent } from 'react';
-import { Lock, ShieldCheck, Eye, EyeOff, KeyRound } from 'lucide-react';
-import { setAuthToken } from '../lib/authFetch';
+import React, { useState } from 'react';
+import { Eye, EyeOff, Lock, Moon, Sun } from 'lucide-react';
+import type { AuthStatus } from '../types.ts';
+import { authFetch } from '../lib/authFetch.ts';
 
 interface LoginGateProps {
-  setupRequired: boolean;
-  envConfigured: boolean;
-  minPasswordLength: number;
-  onRequireSetup?: () => void;
-  onAlreadyConfigured?: (envConfigured: boolean) => void;
-  onAuthenticated: (username: string, expiresAt: string | null, envConfigured: boolean) => void;
+  authStatus: AuthStatus;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+  onAuthenticated: (nextStatus: AuthStatus) => void;
 }
 
-export function LoginGate({
-  setupRequired,
-  envConfigured,
-  minPasswordLength,
-  onRequireSetup,
-  onAlreadyConfigured,
-  onAuthenticated,
-}: LoginGateProps) {
+export function LoginGate({ authStatus, theme, onToggleTheme, onAuthenticated }: LoginGateProps) {
+  const isSetup = authStatus.setupRequired;
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = async (e: FormEvent) => {
+  const minLen = authStatus.minPasswordLength || 12;
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    setError(null);
 
-    if (setupRequired) {
-      if (password.length < minPasswordLength) {
-        setError(`Choose a password with at least ${minPasswordLength} characters.`);
+    if (isSetup) {
+      if (password.length < minLen) {
+        setError(`Choose a password with at least ${minLen} characters.`);
         return;
       }
       if (password !== confirmPassword) {
         setError('Passwords do not match.');
         return;
       }
-    } else if (!password) {
-      setError('Enter your password.');
-      return;
     }
 
     setSubmitting(true);
     try {
-      const endpoint = setupRequired ? '/api/auth/setup' : '/api/auth/login';
-      const res = await fetch(endpoint, {
+      const endpoint = isSetup ? '/api/auth/setup' : '/api/auth/login';
+      const resp = await authFetch(endpoint, {
         method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'fetch',
-        },
-        body: JSON.stringify({ username: username.trim() || 'admin', password }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: username.trim(), password }),
       });
-      const data = (await res.json()) as {
-        authenticated?: boolean;
-        token?: string;
-        username?: string;
-        expiresAt?: string;
-        envConfigured?: boolean;
-        setupRequired?: boolean;
-        error?: string;
-      };
-      if (data.setupRequired && !setupRequired && onRequireSetup) {
-        onRequireSetup();
-        setPassword('');
-        setConfirmPassword('');
-        setError('Server reset — please create your admin password below to continue.');
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setError(typeof data?.error === 'string' ? data.error : 'Unable to sign in. Please try again.');
         return;
       }
-      if (res.status === 409 && data.setupRequired === false && setupRequired && onAlreadyConfigured) {
-        onAlreadyConfigured(Boolean(data.envConfigured));
-        setConfirmPassword('');
-        setError(data.error ?? 'Admin password is already set. Sign in below.');
-        return;
-      }
-      if (!res.ok || !data.authenticated || !data.token) {
-        setError(data.error ?? 'Sign-in failed. Please try again.');
-        return;
-      }
-      setAuthToken(data.token);
-      setPassword('');
-      setConfirmPassword('');
-      onAuthenticated(data.username ?? 'admin', data.expiresAt ?? null, Boolean(data.envConfigured));
+      onAuthenticated(data as AuthStatus);
     } catch {
-      setError('Could not reach the authentication server.');
+      setError('Unable to reach the server. Please refresh and try again.');
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4">
-      <div className="w-full max-w-md space-y-6 hc-fade-up">
-        <div className="text-center space-y-2">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-600 to-indigo-700 text-white shadow-lg">
-            {setupRequired ? <KeyRound className="h-6 w-6" /> : <Lock className="h-6 w-6" />}
+    <div className="min-h-screen bg-canvas text-ink flex flex-col">
+      <header className="flex h-14 items-center justify-between border-b border-line bg-surface px-6">
+        <span className="text-[15px] font-semibold tracking-tight text-ink">Homecare Coding</span>
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-surface text-ink-secondary hover:bg-surface-muted hover:text-ink transition-colors cursor-pointer"
+        >
+          {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+        </button>
+      </header>
+
+      <main className="flex flex-1 items-center justify-center px-4 py-12">
+        <div className="w-full max-w-md rounded-xl border border-line bg-surface p-7 space-y-6">
+          <div className="space-y-1.5">
+            <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-accent-soft text-accent-ink">
+              <Lock className="h-4 w-4" />
+            </div>
+            <h1 className="pt-2 text-xl font-semibold tracking-tight text-ink">
+              {isSetup ? 'Set up admin sign-in' : 'Sign in to Workbench'}
+            </h1>
+            <p className="text-sm text-ink-muted leading-relaxed">
+              {isSetup
+                ? `Create the first administrator password (minimum ${minLen} characters). This setup form locks immediately after you claim access.`
+                : 'Enter your administrator credentials to access the CDC FY2027 ICD-10-CM coding workbench.'}
+            </p>
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            Homecare Coding Workbench
-          </h1>
-          <p className="text-sm text-slate-600">
-            {setupRequired
-              ? 'First-run admin setup — claim this workbench with a strong password.'
-              : 'Sign in to access FY2027 ICD-10-CM coding, auditing, and WHO lookup.'}
+
+          {error && (
+            <div className="rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 px-3.5 py-2.5 text-xs text-red-800 dark:text-red-200">
+              {error}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <label className="block">
+              <span className="text-xs font-medium text-ink-secondary">Username</span>
+              <input
+                type="text"
+                name="username"
+                autoComplete="username"
+                required
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2.5 text-sm text-ink focus:border-accent"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-medium text-ink-secondary">
+                {isSetup ? `Password (min ${minLen} chars)` : 'Password'}
+              </span>
+              <div className="relative mt-1">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  name="password"
+                  autoComplete={isSetup ? 'new-password' : 'current-password'}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full rounded-lg border border-line bg-canvas pl-3 pr-10 py-2.5 text-sm text-ink focus:border-accent"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-ink-muted hover:text-ink cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </label>
+
+            {isSetup && (
+              <label className="block">
+                <span className="text-xs font-medium text-ink-secondary">Confirm password</span>
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  name="confirmPassword"
+                  autoComplete="new-password"
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-line bg-canvas px-3 py-2.5 text-sm text-ink focus:border-accent"
+                />
+              </label>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              {submitting ? 'Please wait...' : isSetup ? 'Create Admin Account' : 'Sign In'}
+            </button>
+          </form>
+
+          <p className="border-t border-line pt-4 text-xs text-ink-muted">
+            {authStatus.envConfigured
+              ? 'Credentials are verified against your server environment settings.'
+              : 'Sessions last 30 days using HTTP-only cookies and salted scrypt password hashing.'}
           </p>
         </div>
-
-        <form onSubmit={handleSubmit} className="rounded-2xl border border-slate-200 bg-white/95 p-6 shadow-xl space-y-4">
-          {error && (
-            <p className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs font-medium text-red-800">
-              {error}
-            </p>
-          )}
-
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-slate-700">Admin Username</span>
-            <input
-              type="text"
-              autoComplete="username"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="admin"
-              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
-            />
-          </label>
-
-          <label className="block space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-slate-700">
-                {setupRequired ? `New Admin Password (min ${minPasswordLength} chars)` : 'Password'}
-              </span>
-              {setupRequired && (
-                <span
-                  className={`font-mono text-[11px] tabular-nums ${
-                    password.length >= minPasswordLength ? 'text-emerald-700 font-medium' : 'text-slate-400'
-                  }`}
-                >
-                  {password.length}/{minPasswordLength}
-                </span>
-              )}
-            </div>
-            <div className="relative">
-              <input
-                type={showPassword ? 'text' : 'password'}
-                autoComplete={setupRequired ? 'new-password' : 'current-password'}
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={setupRequired ? 'Create a strong password…' : 'Enter password…'}
-                className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pl-3 pr-10 text-sm text-slate-900 focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-              >
-                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-            </div>
-          </label>
-
-          {setupRequired && (
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-slate-700">Confirm Password</span>
-              <input
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="new-password"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Re-enter password…"
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
-              />
-              {confirmPassword.length > 0 && confirmPassword !== password && (
-                <span className="block text-[11px] text-red-700">Passwords do not match yet.</span>
-              )}
-            </label>
-          )}
-
-          <button
-            type="submit"
-            disabled={submitting}
-            className="hc-btn-primary w-full rounded-lg py-2.5 text-sm font-semibold cursor-pointer disabled:opacity-60"
-          >
-            {submitting
-              ? setupRequired
-                ? 'Creating Admin Access…'
-                : 'Signing In…'
-              : setupRequired
-                ? 'Claim Admin & Enter Workbench'
-                : 'Sign In'}
-          </button>
-
-          <div className="flex items-start gap-2 rounded-lg bg-slate-50 px-3 py-2.5 text-[11px] leading-relaxed text-slate-600">
-            <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-700" />
-            <span>
-              {setupRequired
-                ? 'Saved securely on the server (salted scrypt hash). Stays signed in on this browser until you click Sign Out.'
-                : envConfigured
-                  ? 'Protected by ADMIN_PASSCODE with lockout (5 attempts / 15 min). Stays signed in on this browser via a secure HttpOnly cookie until you sign out.'
-                  : 'Protected with salted scrypt hashing and lockout (5 attempts / 15 min). Stays signed in on this browser via a secure HttpOnly cookie until you sign out.'}
-            </span>
-          </div>
-        </form>
-      </div>
+      </main>
     </div>
   );
 }
