@@ -61,7 +61,12 @@ const US_EFFECTIVE_TO = '2027-09-30';
 async function start() {
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', 1);
+  const proxyHopsRaw = process.env.TRUST_PROXY ?? '0';
+  const proxyHops = Number(proxyHopsRaw);
+  if (!Number.isInteger(proxyHops) || proxyHops < 0 || proxyHops > 5) {
+    throw new Error('TRUST_PROXY must be an integer between 0 and 5.');
+  }
+  app.set('trust proxy', proxyHops === 0 ? false : proxyHops);
   app.use(securityHeaders);
   app.use(express.json({ limit: '16mb' }));
   app.use('/api', apiRateLimit);
@@ -265,6 +270,7 @@ async function start() {
         jurisdiction?: 'US' | 'IN';
         service_date?: string;
         patient_ref?: string;
+        use_ai?: boolean;
       };
       let noteText = typeof body.note_text === 'string' ? body.note_text : '';
       let sourceType: 'text' | 'pdf' = 'text';
@@ -282,8 +288,10 @@ async function start() {
         return;
       }
 
-      // Optional AI evidence interpretation; local coding and validation remain authoritative.
-      const aiClinicalAnalysis = await analyzeClinicalDocumentWithAi(noteText);
+      // Cloud AI is invoked only after an explicit per-run user opt-in.
+      const aiClinicalAnalysis = body.use_ai === true
+        ? await analyzeClinicalDocumentWithAi(noteText)
+        : undefined;
 
       const serviceDate = typeof body.service_date === 'string' ? body.service_date : '2027-01-01';
       const patientRef = typeof body.patient_ref === 'string' && body.patient_ref.trim() ? body.patient_ref.trim() : 'SYN-AUTO';
@@ -765,7 +773,8 @@ async function start() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const HOST = process.env.HOST || '127.0.0.1';
+  app.listen(PORT, HOST, () => {
     console.log(`Homecare Coding Workbench listening on http://localhost:${PORT}`);
   });
 }
